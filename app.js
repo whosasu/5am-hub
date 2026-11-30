@@ -415,13 +415,22 @@
       if (!covers.length) return;
       const n = covers.length;
       wiiActiveIndex = ((wiiActiveIndex % n) + n) % n;
+      // Size the deck so the outermost cards reach the left/right edges of the page.
+      const maxOff = Math.max(1, Math.floor(n / 2));
+      const stageEl = document.getElementById('wiiCoverStage');
+      const wide = innerWidth >= 700;
+      const deckW = wide ? Math.round(Math.min(innerWidth * .21, (innerHeight - 180) * .75)) : 0;
+      if (stageEl && wide) stageEl.style.setProperty('--deck-width', deckW + 'px', 'important');
+      else if (stageEl) stageEl.style.removeProperty('--deck-width');
+      const edgeScale = .95;   // on-screen width of an outer card ÷ deck width (scale, 32° turn and perspective, measured)
+      const fillStep = wide ? (innerWidth / 2 - 10 - deckW * edgeScale / 2) / maxOff : 155;
       covers.forEach((el, i) => {
         // circular offset: the wall loops in both directions
         let rel = (i - wiiActiveIndex) % n;
         if (rel < 0) rel += n;
         const off = rel > n / 2 ? rel - n : rel;
         const abs = Math.abs(off);
-        const step=innerWidth<700?155:Math.min(242,(innerWidth-290)/4.5);const x=off*step;
+        const step=fillStep;const x=off*step;
         const ry=off===0?0:(off>0?-32:32);
         const sc = off === 0 ? 1.08 : .94 * Math.pow(.965, abs - 1);
         const op=1;el.dataset.active=String(off===0);document.querySelectorAll('#hubCategories button').forEach((b,k)=>b.setAttribute('aria-current',String(k===wiiActiveIndex)));
