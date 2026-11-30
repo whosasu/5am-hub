@@ -3233,6 +3233,8 @@
       if (kind === 'youtube') {
         const iframe = document.createElement('iframe');
         const ytId = encodeURIComponent(src);
+        // YouTube refuses to play without a referrer (error 153): embeds opt back in to sending the origin
+        iframe.referrerPolicy = 'strict-origin-when-cross-origin';
         // Always muted + autoplaying + looping (YouTube's loop requires playlist=<same id>)
         iframe.src = 'https://www.youtube.com/embed/' + ytId + '?autoplay=1&mute=1&loop=1&playlist=' + ytId + '&rel=0';
         iframe.className = 'absolute inset-0 w-full h-full';
@@ -3246,13 +3248,14 @@
       if (kind === 'iframe') {
         // Official site embed player (xHamster/XVideos/Pornhub/...) — src is a vetted embed URL
         const iframe = document.createElement('iframe');
+        iframe.referrerPolicy = 'strict-origin-when-cross-origin';   // overrides the page's no-referrer
         // Best-effort player flags: muted autoplay + loop (players that ignore them are harmless)
         iframe.src = src + (src.indexOf('?') === -1 ? '?' : '&') + 'autoplay=1&mute=1&loop=1';
         iframe.className = 'absolute inset-0 w-full h-full bg-black';
         iframe.setAttribute('frameborder', '0');
         iframe.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen');
         iframe.setAttribute('allowfullscreen', '');
-        // NO referrerpolicy here (R81): xHamster/KVS CDNs enforce Referer
+        // Embeds DO send a referrer (R81): xHamster/KVS CDNs enforce Referer
         // checks regionally — with no-referrer their players spin forever in
         // the user's network while plain tabs (real referer) play fine.
         // Click-under shield: embed players may run scripts but can NEVER open tabs/windows
@@ -3322,8 +3325,6 @@
       video.__asuExpectedMuted = video.muted;
       video.loop = folderShuffleActive ? false : true; // shuffle clips must END so the next one can start
       video.playsInline = true;
-      // twimg (X/Twitter) refuses streams with a foreign Referer (403) — send none
-      if (/twimg\.com|fxtwitter|fixupx|vxtwitter/i.test(String(src || ''))) video.referrerPolicy = 'no-referrer';
       video.preload = 'auto';
       video.__asuPrefetching = prefetchOnly;
       video.__asuPrefetchFailed = false;
@@ -3463,7 +3464,9 @@
     var hlsJsState = null;   // null | 'loading' | 'ok' | 'fail'
     var hlsJsWaiters = [];
     function ensureHlsJs(cb) {
-      if (hlsJsState === 'ok' && window.Hls) return cb(true);
+      // Always answer on a later tick: the caller mounts the video AFTER this returns, so an immediate
+      // callback saw a detached element and gave up (every HLS video after the first stayed black).
+      if (hlsJsState === 'ok' && window.Hls) { setTimeout(() => cb(true), 0); return; }
       if (hlsJsState === 'fail') return cb(false);
       if (hlsJsState === 'loading') { hlsJsWaiters.push(cb); return; }
       hlsJsState = 'loading';
