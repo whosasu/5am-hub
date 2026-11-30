@@ -1,0 +1,114 @@
+/* Black-hole settings button + panel */
+#bhSettingsBtn{position:fixed;top:22px;right:24px;z-index:150;width:64px;height:64px;padding:0;border:0;background:none;cursor:pointer;border-radius:50%;
+  transition:opacity .6s ease,transform .5s cubic-bezier(.2,.8,.2,1);-webkit-tap-highlight-color:transparent}
+body:not(.gx-full) #bhSettingsBtn,html.ni-intro:not(.ni-reveal) #bhSettingsBtn{opacity:0;pointer-events:none;transform:scale(.6)}
+#bhSettingsBtn:hover{transform:scale(1.1)}
+#bhSettingsBtn:focus-visible{outline:2px solid rgba(255,255,255,.7);outline-offset:4px}
+#bhSettingsBtn>span{position:absolute;left:50%;top:50%;pointer-events:none}
+.bh-glow{width:150%;height:150%;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle,rgba(255,226,190,.16),rgba(255,226,190,.05) 40%,transparent 68%);transition:opacity .4s}
+#bhSettingsBtn:hover .bh-glow{opacity:1.6;filter:brightness(1.5)}
+/* accretion disk: an elliptical container (squashed) with a spinning ring inside */
+.bh-disk{width:118%;height:118%;transform:translate(-50%,-50%) scaleY(.24) ;}
+.bh-disk::before{content:'';position:absolute;inset:0;border-radius:50%;
+  background:conic-gradient(from 0deg,rgba(255,240,220,.15),rgba(255,244,230,1) 18%,rgba(255,210,160,.55) 38%,rgba(255,240,220,.12) 52%,rgba(255,236,214,.9) 70%,rgba(255,200,150,.4) 88%,rgba(255,240,220,.15));
+  -webkit-mask:radial-gradient(closest-side,transparent 44%,#000 50%,#000 78%,transparent 100%);mask:radial-gradient(closest-side,transparent 44%,#000 50%,#000 78%,transparent 100%);
+  animation:bhSpin 6s linear infinite;filter:blur(.4px)}
+.bh-disk.back{clip-path:inset(0 0 50% 0)}
+.bh-disk.front{clip-path:inset(50% 0 0 0)}
+/* lensed image of the far disk wrapping over and under the horizon */
+.bh-lens{width:62%;height:62%;transform:translate(-50%,-50%);border-radius:50%;
+  background:radial-gradient(closest-side,transparent 70%,rgba(255,236,214,.95) 76%,rgba(255,214,170,.35) 88%,transparent 100%);
+  -webkit-mask:linear-gradient(180deg,#000 0%,rgba(0,0,0,.35) 42%,rgba(0,0,0,.35) 58%,#000 100%);mask:linear-gradient(180deg,#000 0%,rgba(0,0,0,.35) 42%,rgba(0,0,0,.35) 58%,#000 100%)}
+.bh-core{width:40%;height:40%;transform:translate(-50%,-50%);border-radius:50%;background:#000;
+  box-shadow:0 0 0 1.2px rgba(255,244,230,.95),0 0 7px 2px rgba(255,226,190,.55),0 0 20px 5px rgba(255,210,160,.16)}
+@keyframes bhSpin{to{transform:rotate(360deg)}}
+
+/* Panel */
+#bhSettings{width:min(560px,calc(100vw - 32px));max-height:calc(100dvh - 40px);padding:0;border:1px solid rgba(255,255,255,.16);border-radius:28px;color:#ecebe7;
+  background:radial-gradient(120% 80% at 100% 0%,rgba(255,220,180,.06),transparent 55%),linear-gradient(160deg,rgba(22,22,24,.92),rgba(6,6,7,.95));
+  -webkit-backdrop-filter:blur(26px) saturate(140%);backdrop-filter:blur(26px) saturate(140%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 50px 140px rgba(0,0,0,.85);overflow:hidden auto;animation:bhIn .55s cubic-bezier(.2,.9,.25,1.1) both}
+#bhSettings.closing{animation:bhOut .26s ease-in both}
+#bhSettings::backdrop{background:radial-gradient(circle at calc(100% - 56px) 54px,rgba(0,0,0,.2),rgba(0,0,0,.72) 60%);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);animation:bhFade .5s ease both}
+@keyframes bhIn{from{opacity:0;transform:translate(18%,-22%) scale(.35);filter:blur(10px)}to{opacity:1;transform:none;filter:none}}
+@keyframes bhOut{to{opacity:0;transform:translate(18%,-22%) scale(.35);filter:blur(8px)}}
+@keyframes bhFade{from{opacity:0}}
+.bh-bg{position:absolute;inset:0;pointer-events:none;overflow:hidden;border-radius:inherit}
+.bh-swirl{position:absolute;right:-180px;top:-200px;width:520px;height:520px;border-radius:50%;opacity:.55;
+  background:conic-gradient(from 0deg,transparent,rgba(255,232,205,.22) 12%,transparent 30%,rgba(255,215,170,.14) 52%,transparent 70%,rgba(255,236,214,.18) 86%,transparent);
+  -webkit-mask:radial-gradient(closest-side,transparent 22%,#000 30%,rgba(0,0,0,.6) 60%,transparent 100%);mask:radial-gradient(closest-side,transparent 22%,#000 30%,rgba(0,0,0,.6) 60%,transparent 100%);
+  filter:blur(6px);animation:bhSpin 40s linear infinite}
+.bh-hole{position:absolute;right:-26px;top:-28px;width:150px;height:150px;border-radius:50%;background:#000;
+  box-shadow:0 0 0 1px rgba(255,240,222,.6),0 0 30px 6px rgba(255,220,180,.18),0 0 90px 20px rgba(0,0,0,.9)}
+.bh-panel{position:relative;padding:28px 30px 30px}
+.bh-head{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:18px}
+.bh-kicker{margin:0 0 6px;font:500 9.5px/1 Inter,system-ui;letter-spacing:.32em;text-transform:uppercase;color:#a9a7a0}
+.bh-head h2{margin:0;padding:0 0 .14em;font:300 34px/1.15 Inter,system-ui;letter-spacing:-.045em;background:linear-gradient(180deg,#fff 30%,#a9a8a3);-webkit-background-clip:text;background-clip:text;color:transparent}
+.bh-close{position:relative;z-index:1;width:36px;height:36px;border-radius:50%;border:1px solid rgba(255,255,255,.22);background-color:rgba(0,0,0,.4);color:#ddd;font-size:13px;cursor:pointer;transition:background-color .3s ease,border-color .3s ease,color .3s ease}
+.bh-close:hover{background-color:rgba(255,255,255,.12);border-color:rgba(255,255,255,.4);color:#fff}
+.bh-sec{padding:18px 0;border-top:1px solid rgba(255,255,255,.08)}
+.bh-sec h3{margin:0 0 12px;font:500 10px/1 Inter,system-ui;letter-spacing:.24em;text-transform:uppercase;color:#cfccc3}
+.bh-row{display:grid;grid-template-columns:auto 1fr 48px;align-items:center;gap:14px;font:13px Inter,system-ui;color:#d8d7d3}
+.bh-row output{text-align:right;font:500 13px Inter,system-ui;color:#fff;font-variant-numeric:tabular-nums}
+.bh-note{margin:10px 0 0;font:11.5px/1.55 Inter,system-ui;color:#8f9195}
+.bh-note code{font-size:11px;color:#cfccc3}
+#bhVolume{-webkit-appearance:none;appearance:none;height:6px;border-radius:999px;cursor:pointer;
+  background:linear-gradient(90deg,#f4efe6 var(--fill,5%),rgba(255,255,255,.12) var(--fill,5%));box-shadow:inset 0 1px 2px rgba(0,0,0,.6)}
+#bhVolume::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff,#bdbab2 70%);border:0;box-shadow:0 0 0 4px rgba(255,255,255,.08),0 4px 12px rgba(0,0,0,.6)}
+#bhVolume::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff,#bdbab2 70%);border:0}
+.bh-toggle{display:flex;align-items:center;gap:12px;font:13px Inter,system-ui;color:#d8d7d3;cursor:pointer;margin-bottom:14px}
+.bh-toggle input{position:absolute;opacity:0;pointer-events:none}
+.bh-switch{position:relative;width:42px;height:24px;border-radius:999px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);transition:background .25s}
+.bh-switch::after{content:'';position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#cfcdc6;transition:transform .3s cubic-bezier(.2,.8,.2,1),background .25s}
+.bh-toggle input:checked+.bh-switch{background:rgba(255,236,214,.35)}
+.bh-toggle input:checked+.bh-switch::after{transform:translateX(18px);background:#fff}
+.bh-toggle input:focus-visible+.bh-switch{outline:2px solid rgba(255,255,255,.7);outline-offset:3px}
+.bh-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+.bh-btn{padding:10px 18px;border-radius:999px;border:1px solid rgba(255,255,255,.2);background-color:rgba(255,255,255,.05);background-image:linear-gradient(160deg,rgba(255,255,255,.06),rgba(255,255,255,0));color:#ecebe7;font:500 12px Inter,system-ui;cursor:pointer;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.16);transition:background-color .3s ease,border-color .3s ease,box-shadow .3s ease,color .3s ease}
+.bh-btn:hover{background-color:rgba(255,255,255,.12);border-color:rgba(255,255,255,.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 6px 18px rgba(0,0,0,.35)}
+.bh-btn.primary{background-color:#d9d6ce;background-image:linear-gradient(180deg,#fbfaf6,#cfccc4);color:#141516;border-color:rgba(255,255,255,.75)}
+.bh-btn.primary:hover{background-color:#d9d6ce;box-shadow:inset 0 1px 0 #fff,0 0 0 3px rgba(255,255,255,.08),0 8px 22px rgba(0,0,0,.45)}
+.bh-btn:focus-visible{outline:2px solid rgba(255,255,255,.7);outline-offset:3px}
+@media(max-width:700px){#bhSettingsBtn{top:14px;right:14px;width:52px;height:52px}.bh-panel{padding:22px 20px 24px}.bh-head h2{font-size:28px}}
+@media(prefers-reduced-motion:reduce){.bh-disk::before,.bh-swirl{animation:none}#bhSettings,#bhSettings.closing{animation:none}}
+
+/* Storage "type your code" overlay — no visible input box */
+#storageCode{position:fixed;inset:0;z-index:400;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
+  background:radial-gradient(circle at 50% 42%,rgba(20,20,22,.55),rgba(0,0,0,.92) 70%);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
+  opacity:0;transition:opacity .3s ease;cursor:text}
+#storageCode.on{opacity:1}
+#storageCode[hidden]{display:none}
+#storageCode .sc-hole{position:relative;width:86px;height:86px;margin-bottom:6px}
+#storageCode .sc-hole::before{content:'';position:absolute;inset:-60%;border-radius:50%;
+  background:conic-gradient(from 0deg,transparent,rgba(255,236,214,.5) 15%,transparent 32%,rgba(255,215,170,.3) 55%,transparent 72%,rgba(255,236,214,.4) 88%,transparent);
+  -webkit-mask:radial-gradient(closest-side,transparent 30%,#000 36%,rgba(0,0,0,.4) 62%,transparent 100%);mask:radial-gradient(closest-side,transparent 30%,#000 36%,rgba(0,0,0,.4) 62%,transparent 100%);
+  transform:scaleY(.3);animation:bhSpin 9s linear infinite;filter:blur(1px)}
+#storageCode .sc-hole span{position:absolute;inset:18%;border-radius:50%;background:#000;box-shadow:0 0 0 1.4px rgba(255,244,230,.9),0 0 14px 3px rgba(255,226,190,.4),0 0 40px 8px rgba(255,210,160,.12)}
+#storageCode .sc-kicker{margin:0;font:500 10px/1 Inter,system-ui;letter-spacing:.34em;text-transform:uppercase;color:#a9a7a0}
+#storageCode .sc-hint{margin:0;font:300 22px/1.3 Inter,system-ui;letter-spacing:-.02em;color:#ecebe7}
+#storageCode .sc-dots{display:flex;gap:10px;min-height:12px}
+#storageCode .sc-dots i{width:10px;height:10px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff,#bdbab2 70%);box-shadow:0 0 10px rgba(255,255,255,.35);animation:scDot .25s cubic-bezier(.2,.9,.3,1.4) both}
+@keyframes scDot{from{transform:scale(0)}}
+#storageCode .sc-input{position:absolute;left:50%;top:50%;width:1px;height:1px;opacity:0;border:0;padding:0;color:transparent;background:transparent;caret-color:transparent;pointer-events:none}
+#storageCode .sc-close{position:absolute;top:22px;right:24px;width:40px;height:40px;border-radius:50%;border:1px solid rgba(255,255,255,.2);background-color:rgba(0,0,0,.4);color:#ddd;cursor:pointer;transition:background-color .3s,border-color .3s}
+#storageCode .sc-close:hover{background-color:rgba(255,255,255,.12);border-color:rgba(255,255,255,.4)}
+#storageCode.shake .sc-dots,#storageCode.shake .sc-hint{animation:scShake .45s cubic-bezier(.36,.07,.19,.97)}
+@keyframes scShake{10%,90%{transform:translateX(-2px)}20%,80%{transform:translateX(4px)}30%,50%,70%{transform:translateX(-8px)}40%,60%{transform:translateX(8px)}}
+
+/* Settings: privacy disclosure + code fields */
+.bh-details{margin-top:4px}
+.bh-details summary{cursor:pointer;list-style:none;font:500 10px/1 Inter,system-ui;letter-spacing:.24em;text-transform:uppercase;color:#cfccc3;display:flex;align-items:center;gap:10px}
+.bh-details summary::-webkit-details-marker{display:none}
+.bh-details summary::after{content:'+';font:300 16px/1 Inter,system-ui;color:#8f9195;transition:transform .3s}
+.bh-details[open] summary::after{transform:rotate(45deg)}
+.bh-details .bh-body{padding-top:14px}
+.bh-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.bh-fields input{width:100%;padding:10px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.16);background:rgba(0,0,0,.45);color:#fff;font:13px Inter,system-ui;outline:none;transition:border-color .2s}
+.bh-fields input:focus{border-color:rgba(255,255,255,.55)}
+.bh-msg{margin:10px 0 0;font:12px Inter,system-ui;color:#cfccc3;min-height:1em}
+.bh-msg.err{color:#ffb9b9}
+.bh-fields[hidden],.bh-hide{display:none!important}
+@media(max-width:520px){.bh-fields{grid-template-columns:1fr}}
+#storageCode .sc-dots b{width:10px;height:10px;border-radius:50%;border:1.5px solid rgba(255,255,255,.4);box-sizing:border-box}
+#bhReplay{margin-top:6px;position:relative;z-index:1}

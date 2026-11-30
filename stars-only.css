@@ -1,0 +1,15 @@
+html,body{background:#000!important}#bgEngineLayer{position:fixed;inset:0;z-index:0;pointer-events:none;opacity:1!important;filter:none!important;background:#000}#domainCanvas{position:absolute;inset:0;width:100%;height:100%;opacity:1!important;filter:none!important}#wiiCoverStage{--deck-width:min(315px,72vw,calc((100svh - 180px)*.75))!important}@media(max-width:700px){#wiiCoverStage{--deck-width:min(275px,72vw,calc((100svh - 190px)*.75))!important}}
+#wiiCoverStage .domain-card{opacity:1!important;background:#0c0e12!important;background-clip:border-box!important;border-color:#414750!important;transform-style:flat!important;isolation:isolate}#wiiCoverStage .domain-card[data-active=true]{border-color:#7c8997!important}#wiiCoverStage .domain-card:hover{border-color:#a7b2bf!important}#wiiCoverStage .domain-art.art-on{opacity:1} .journal-local-video{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;border-radius:19px;background:#0c0e12;pointer-events:none;display:none}.journal-local-video.playing{display:block}#wiiCoverStage .domain-card h2{z-index:5}
+
+/* Crop the encoded frame inside a fixed, rounded card viewport. */
+#view-home .journal-video-viewport{position:absolute;inset:0;border-radius:19px;overflow:hidden;pointer-events:none;z-index:1}
+#view-home .journal-video-viewport .journal-local-video{inset:auto;top:0;left:50%;height:100%;max-width:none;transform:translateX(-50%);object-fit:fill;border-radius:0;background:#000}
+
+/* Ambient light cast by the Journal clip onto the sky (behind every card). */
+#journalAmbient{position:fixed;left:0;top:0;width:10px;height:10px;opacity:0;filter:blur(80px) saturate(1.5);transition:opacity 1.2s ease;pointer-events:none;will-change:transform;border-radius:50%}
+#journalAmbient.on{opacity:.24}
+@media(prefers-reduced-motion:reduce){#journalAmbient{display:none}}
+
+/* The deck container can receive focus from clicks; never draw the browser focus ring around it */
+#wiiCoverStage:focus,#wiiCoverStage:focus-visible,#view-home:focus,#mainContentWrap:focus{outline:none!important}
+#wiiCoverStage .domain-card:focus-visible{outline:1.5px solid rgba(255,255,255,.7)!important;outline-offset:4px}

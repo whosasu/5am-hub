@@ -1,0 +1,1279 @@
+<!DOCTYPE html>
+<html lang="en" class="dark ni-intro">
+<head><link rel="stylesheet" href="utilities.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>ASÜ — The Hub</title><meta name="description" content="A personal directory for movies, anime, games, sports and your daily journal.">
+  <!-- ===== Installable PWA: iPhone "Add to Home Screen" + Android/Chrome install =====
+       Standalone full-screen mode comes from the apple meta tags (iOS needs no service worker).
+       Icon + manifest are inlined as data URIs so the single file stays self-contained;
+       the optional sw.js companion (see pwa-deploy/) adds offline relaunch + CDN caching. -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Domain ASU">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#000000">
+  <link rel="icon" type="image/png" href="assets/hub-192.png">
+  <link rel="apple-touch-icon" href="assets/hub-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <!-- Tailwind CSS CDN -->
+  
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  
+  
+  
+
+  
+
+  <style>
+    /* Custom sleek scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.2);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(148, 163, 184, 0.4);
+    }
+
+    /* Glow title gradient */
+    .title-glow {
+      background: linear-gradient(135deg, #ffffff 0%, #38bdf8 30%, #818cf8 60%, #c084fc 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    /* Full-bleed 16:9 video frame math */
+    .video-cover-frame {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 100vw;
+      height: 56.25vw; /* 16:9 */
+      min-height: 100vh;
+      min-width: 177.77vh; /* 16:9 */
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+
+    /* Atmospheric overlay */
+    #bg-tint-overlay {
+      background-color: rgba(5, 7, 13, var(--bg-overlay-opacity, 0.75));
+      backdrop-filter: blur(var(--bg-blur-amount, 0px));
+      -webkit-backdrop-filter: blur(var(--bg-blur-amount, 0px));
+    }
+
+    /* Interactive cards */
+    .domain-card {
+      transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+    .domain-card:hover {
+      transform: translateY(-4px) scale(1.015);
+    }
+
+    /* ============================================ */
+    /* FULL-BLEED STORAGE + VIEWER NAV / SWIPE / SPLIT */
+    /* ============================================ */
+
+    /* Storage fills the screen: no centered column, content starts at the top */
+    #mainContentWrap.full-bleed {
+      max-width: none;
+      justify-content: flex-start;
+      padding: 0.75rem 1rem 2.5rem 1rem;
+    }
+    @media (min-width: 1024px) {
+      #mainContentWrap.full-bleed { padding-left: 1.75rem; padding-right: 1.75rem; }
+    }
+
+    /* Lightbox stage layer — absolutely centered so swipe transforms can slide it */
+    /* iOS standalone PWA: keep chrome clear of notch / Dynamic Island / home indicator */
+    .safe-top { padding-top: max(0.625rem, env(safe-area-inset-top, 0px)); }
+    .safe-bottom { padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px)); }
+    .lb-layer {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      /* object-fit scales BOTH ways: big shots shrink to fit, small ones grow until a
+         top/bottom (or left/right) edge is touched — no cropping, aspect always kept. */
+      object-fit: contain;
+      will-change: transform, opacity;
+    }
+
+    /* Tinder-style swipe animation */
+    .swipe-anim { transition: transform 0.34s cubic-bezier(0.22, 0.61, 0.36, 1), opacity 0.34s ease; }
+    .swipe-out-left   { transform: translateX(-110%) rotate(-9deg) !important; opacity: 0 !important; }
+    .swipe-out-right  { transform: translateX(110%) rotate(9deg) !important; opacity: 0 !important; }
+    .swipe-pose-left  { transform: translateX(-110%) rotate(-9deg); opacity: 0; }
+    .swipe-pose-right { transform: translateX(110%) rotate(9deg); opacity: 0; }
+    .swipe-center     { transform: translateX(0) rotate(0deg) !important; opacity: 1 !important; }
+
+    /* Ctrl+Click side-by-side comparison (lightbox) */
+    .lb-split-wrap {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      gap: 0.5rem;
+      align-items: stretch;
+      justify-content: center;
+      padding: 0.25rem;
+      will-change: transform, opacity;
+    }
+    .lb-split-pane {
+      position: relative;
+      flex: 1 1 0;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      border-radius: 0.75rem;
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      background: rgba(0, 0, 0, 0.45);
+    }
+    .lb-split-pane img { width: 100%; height: 100%; object-fit: contain; }
+
+    /* Theater stage layers + split panes */
+    .th-layer { position: absolute; inset: 0; will-change: transform, opacity; }
+
+    /* Theater frame: as large as possible while GUARANTEEING the whole 16:9 stage
+       (including the player's bottom timeline) stays inside the viewport. The width is
+       capped by 96vw, 1720px, AND the available height (dvh minus title bar + padding).
+       The vh line is a fallback for browsers without dvh; the dvh line wins where supported. */
+    .theater-fit {
+      width: min(96vw, 1720px, calc((100vh - 7rem) * 16 / 9));
+      width: min(96vw, 1720px, calc((100dvh - 7rem) * 16 / 9));
+      max-width: 100%;
+    }
+    /* Fullscreen is owned by this stable Theater shell, not the replaceable
+       video element, so shuffled clips can change without leaving fullscreen. */
+    .theater-fit:fullscreen,
+    .theater-fit:-webkit-full-screen {
+      width: 100vw !important;
+      height: 100vh !important;
+      height: 100dvh !important;
+      max-width: none !important;
+      box-sizing: border-box;
+      padding: 10px;
+      background: #000;
+    }
+    .theater-fit:fullscreen #theaterStage,
+    .theater-fit:-webkit-full-screen #theaterStage {
+      flex: 1 1 auto;
+      min-height: 0;
+      height: auto;
+      aspect-ratio: auto;
+    }
+    .theater-header-row { width: 100%; min-width: 0; flex-wrap: nowrap; }
+    .theater-header-title { flex: 1 1 0; min-width: 0; overflow: hidden; }
+    .theater-header-controls {
+      display: flex;
+      flex: 0 1 auto;
+      flex-wrap: nowrap;
+      align-items: center;
+      justify-content: flex-start;
+      gap: .4rem;
+      min-width: 0;
+      max-width: 70%;
+      margin-left: auto;
+      overflow-x: auto;
+      overflow-y: hidden;
+      white-space: nowrap;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+    }
+    .theater-header-controls::-webkit-scrollbar { display: none; }
+    .theater-header-controls button { flex: 0 0 auto; white-space: nowrap; }
+    @media (max-width: 700px) {
+      .theater-header-controls { max-width: 72vw; gap: .25rem; }
+      .theater-header-controls button { padding: .3rem .45rem; font-size: 10px; }
+    }
+    @media (max-width: 520px) {
+      .theater-control-label { display: none; }
+    }
+    .storage-last-seen {
+      border-color: rgba(125, 211, 252, .62) !important;
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, .14), 0 0 18px rgba(56, 189, 248, .12) !important;
+      animation: storage-last-seen-glow 1.8s ease-out 2;
+    }
+    @keyframes storage-last-seen-glow {
+      0%, 100% { box-shadow: 0 0 0 1px rgba(56,189,248,.14), 0 0 18px rgba(56,189,248,.12); }
+      45% { box-shadow: 0 0 0 2px rgba(125,211,252,.26), 0 0 26px rgba(56,189,248,.2); }
+    }
+    .th-split {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      gap: 0.5rem;
+      align-items: stretch;
+      justify-content: center;
+      padding: 0.35rem;
+      will-change: transform, opacity;
+    }
+    .th-pane {
+      position: relative;
+      flex: 1 1 0;
+      min-width: 0;
+      overflow: hidden;
+      border-radius: 0.75rem;
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      background: #000;
+    }
+
+    /* Side navigation arrows (shared by lightbox + theater) */
+    .viewer-nav-btn {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 60;
+      width: 3.25rem;
+      height: 3.25rem;
+      border-radius: 9999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      transition: background 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
+      cursor: pointer;
+    }
+    .viewer-nav-btn:hover { background: rgba(255, 255, 255, 0.16); transform: translateY(-50%) scale(1.07); }
+    .viewer-nav-btn.nav-disabled { opacity: 0.15; pointer-events: none; }
+
+    /* Pointer-drag system (wheel-friendly): body state + drag ghost */
+    body.pd-dragging { user-select: none !important; cursor: grabbing !important; }
+    body.pd-dragging .domain-card:hover { transform: none; }
+    #pdGhost { cursor: grabbing; }
+  </style>
+<style id="wiiSkin">
+  /* ============ Coverflow wall on the original dark theme ============ */
+  body.gx-full #mainContentWrap { max-width: none !important; width: 100% !important; }
+  #wiiCoverStage { position: relative; height: 470px; margin-top: 8px; perspective: 1200px; }
+  /* pretty see-through plain glass, white shiny edges.
+     NOTE: no backdrop-filter here on purpose — live blur over the animating
+     backdrop re-composites every frame and stutters the aura engine. */
+  #wiiCoverStage .domain-card {
+    position: absolute; top: 50%; left: 50%; width: 270px; height: 360px; margin: -180px 0 0 -135px;
+    background:
+      linear-gradient(160deg, rgba(255,255,255,.07), rgba(255,255,255,.015) 55%, rgba(255,255,255,.045)) padding-box,
+      linear-gradient(135deg, rgba(255,255,255,.9), rgba(255,255,255,.3) 30%, rgba(255,255,255,.75) 62%, rgba(255,255,255,.4)) border-box !important;
+    border: 1.5px solid transparent !important;
+    box-shadow: 0 18px 42px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.5), inset 0 0 16px rgba(255,255,255,.05) !important;
+    transition: transform .32s cubic-bezier(.2,.85,.35,1), opacity .32s, filter .2s;
+    transform-style: preserve-3d; will-change: transform;
+    overflow: visible;
+  }
+
+  /* Wii-homescreen channel tiles (category views): same glass recipe as the
+     front-page boxes, 3:4, see-through, white shiny edges, NO backdrop-filter */
+  .channel-box {
+    position: relative; aspect-ratio: 3 / 4; border-radius: 24px;
+    border: 1px solid transparent;
+    background:
+      linear-gradient(160deg, rgba(255,255,255,.07), rgba(255,255,255,.015) 45%, rgba(255,255,255,.045)) padding-box,
+      linear-gradient(200deg, rgba(255,255,255,.9), rgba(255,255,255,.3) 40%, rgba(255,255,255,.75), rgba(255,255,255,.4)) border-box;
+    overflow: hidden; /* perf: no live blur over the animating backdrop */
+    transition: filter .25s ease, transform .25s ease;
+  }
+  .channel-box:hover { filter: brightness(1.12); transform: translateY(-3px); }
+  .wii-channel-divider {
+    height: 6px; border-radius: 999px; margin: 18px 0 14px;
+    background: linear-gradient(90deg, rgba(255,255,255,.04), rgba(255,255,255,.30) 18%, rgba(255,255,255,.30) 82%, rgba(255,255,255,.04));
+    box-shadow: 0 0 14px rgba(255,255,255,.14), inset 0 1px 0 rgba(255,255,255,.35);
+  }
+  .wii-zone-label { display: flex; align-items: center; gap: 7px; font-family: ui-monospace, monospace; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: rgba(226,232,240,.55); }
+  /* clean glass: no sheen overlay — boxes stay plain */
+  #wiiCoverStage .domain-card:hover { filter: brightness(1.1); }
+  /* channel cover art: stacked layers that crossfade in an infinite loop.
+     visibility (delayed on fade-out) pauses decoding of hidden animated
+     layers — otherwise every gif decodes forever and melts the CPU. */
+  #wiiCoverStage .domain-art {
+    position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 21px;
+    opacity: 0; visibility: hidden;
+    transition: opacity 1.15s ease, visibility 0s linear 1.15s;
+  }
+  #wiiCoverStage .domain-art.art-on {
+    opacity: .93; visibility: visible;
+    transition: opacity 1.15s ease, visibility 0s;
+  }
+  #wiiCoverStage .domain-art[hidden] { display: none; }
+  #wiiCoverStage .domain-card:has(.domain-art:not([hidden])) > span { display: none; }
+  /* channel label sits right UNDER each box */
+  #wiiCoverStage .domain-card h2 {
+    position: absolute; top: calc(100% + 10px); left: -40px; right: -40px; margin: 0;
+    text-align: center; color: #cbd5e1; font-size: 12px; letter-spacing: .22em; text-transform: uppercase;
+    text-shadow: 0 1px 4px rgba(0,0,0,.7);
+  }
+  #wiiCoverStage .domain-card h2 { color: #cbd5e1; }
+  #wiiCoverStage .domain-card > span { font-size: 40px; }
+  #wiiCoverTitle { color: #7dd3fc; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; letter-spacing: .3em; text-transform: uppercase; }
+  #wiiClock { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 34px; font-weight: 700; color: #94a3b8; letter-spacing: .18em; line-height: 1; text-shadow: 0 0 12px rgba(56,189,248,.35); }
+  .wii-arrow {
+    position: fixed; top: 45%; z-index: 40; width: 46px; height: 62px; font-size: 24px; color: #7dd3fc;
+    background: rgba(15,23,42,.6); border: 1px solid rgba(56,189,248,.3); border-radius: 14px;
+    backdrop-filter: blur(6px); box-shadow: 0 4px 14px rgba(0,0,0,.4);
+    transition: transform .12s, color .12s, border-color .12s;
+  }
+  .wii-arrow:hover { color: #e0f2fe; border-color: rgba(56,189,248,.6); transform: scale(1.06); }
+</style>
+  <style>
+    /* Persistent Storage dock: navigation, shuffle, item actions, and search/sort
+       stay reachable during long scrolling sessions. */
+    #storageFloatBar {
+      position: fixed; top: 10px; left: 12px; right: 12px; z-index: 140;
+      display: flex; flex-direction: column; gap: 6px; padding: 7px 9px;
+      max-width: calc(100vw - 24px); box-sizing: border-box;
+      background: rgba(2,6,23,.82); border: 1px solid rgba(255,255,255,.1);
+      border-radius: 16px; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+      box-shadow: 0 10px 30px rgba(0,0,0,.45);
+    }
+    #storageFloatBar .storage-float-actions-row,
+    #storageFloatBar .storage-float-group,
+    #storageFloatBar .storage-float-tools {
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    }
+    #storageFloatBar .storage-float-actions-row { justify-content: space-between; gap: 8px; }
+    #storageFloatBar .storage-float-actions { margin-left: auto; justify-content: flex-end; }
+    #storageFloatBar .storage-float-tools { justify-content: flex-end; }
+    #storageFloatBar button { white-space: nowrap; }
+    #storageFloatBar #search-images { width: min(340px, 58vw); min-width: 150px; flex: 1 1 180px; }
+    #storageFloatBar #storageSortSelect { flex: 0 0 auto; }
+    #view-storage { padding-top: var(--storage-float-offset, 126px); }
+    @media (max-width: 700px) {
+      #storageFloatBar { top: 7px; left: 7px; right: 7px; max-width: calc(100vw - 14px); padding: 6px; gap: 5px; }
+      #storageFloatBar .storage-float-actions-row,
+      #storageFloatBar .storage-float-primary,
+      #storageFloatBar .storage-float-actions,
+      #storageFloatBar .storage-float-tools { justify-content: center; }
+      #storageFloatBar .storage-float-actions { margin-left: 0; }
+      #storageFloatBar #search-images { width: 58vw; min-width: 120px; }
+      #view-storage { padding-top: var(--storage-float-offset, 160px); }
+    }
+    /* Ctrl+click multi-select ring on section tiles */
+    .cat-sel { outline: 2px solid #38bdf8; outline-offset: 2px; }
+  </style>
+<link rel="stylesheet" href="hub.css"><script defer src="hub-defaults.js"></script><script defer src="stars.js"></script><script defer src="intro.js"></script><script defer src="app.js"></script><script defer src="tile-size.js"></script><script>try{localStorage.removeItem('domain_asu_deck_order')}catch(e){}</script><script defer src="enhancements.js"></script><script defer src="effects.js"></script><script defer src="settings.js"></script><script defer src="theater.js"></script><script defer src="esc.js"></script><link rel="stylesheet" href="minimal.css"><link rel="stylesheet" href="stars-only.css"><script defer src="journal-playlist.js"></script><script defer src="journal-art.js"></script><script defer src="fullscreen.js"></script><style id="true-black-background">
+:root{--hub-bg:#000000!important}
+html,html body,html body #bgEngineLayer,html body #domainCanvas,html body #nameIntro{background:#000000!important;background-image:none!important}
+html body #bgEngineLayer,html body #domainCanvas{opacity:1!important;filter:none!important;mix-blend-mode:normal!important}
+html body #nameIntro{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+html body #mainContentWrap,html body #view-home,html body #wiiCoverStage{background:transparent!important;background-image:none!important}
+#bg-tint-overlay{display:none!important}
+</style><link rel="stylesheet" href="private-menus.css"><link rel="stylesheet" href="settings.css"><link rel="stylesheet" href="theater.css"></head>
+<body class="bg-[#05070d] text-slate-100 min-h-screen font-sans antialiased selection:bg-sky-500 selection:text-white relative overflow-x-hidden flex flex-col"><div id="bgEngineLayer" aria-hidden="true"><canvas id="domainCanvas"></canvas></div>
+
+  <!-- ══════════ ASÜ BLACK-HOLE INTRO ══════════
+       WebGL, rendered live (Blender-inspired). Timeline + shader live in intro.js.
+       Click anywhere / Esc / Enter / Space skips. Reduced motion bypasses. -->
+  <style>
+    @font-face { font-family: 'AsuScript'; src: url(assets/99ec044ad9040a70.woff2) format('woff2'); font-display: block; }
+    #nameIntro { position: fixed; inset: 0; z-index: 200; overflow: hidden; background: #000; cursor: default; }
+    html body #nameIntro.ni-open { background: transparent !important; } /* beats the true-black override */
+    #nameIntro canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .4s ease; }
+    #nameIntro canvas.on { opacity: 1; }
+    .ni-gate { position: absolute; left: 50%; bottom: 14%; transform: translateX(-50%); z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 14px; cursor: pointer; transition: opacity .45s ease; animation: niGateIn 1s .5s ease both; }
+    .ni-gate button { cursor: pointer; padding: 15px 52px 15px 58px; border-radius: 999px; border: 1px solid rgba(255,255,255,.32); background: rgba(10,10,12,.55); color: #f4f3ef; font: 400 13px/1 Inter, system-ui; letter-spacing: .5em; text-transform: uppercase; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 0 34px rgba(255,226,190,.12); transition: background-color .3s, border-color .3s, box-shadow .3s; }
+    .ni-gate button:hover, .ni-gate button:focus-visible { background-color: rgba(255,255,255,.12); border-color: rgba(255,255,255,.7); box-shadow: inset 0 1px 0 rgba(255,255,255,.3), 0 0 44px rgba(255,226,190,.28); outline: none; }
+    .ni-gate span { font: 500 9.5px/1 Inter, system-ui; letter-spacing: .3em; text-transform: uppercase; color: rgba(255,255,255,.45); white-space: nowrap; }
+    .ni-gate.gone { opacity: 0; pointer-events: none; animation: none; }
+    #nameIntro { cursor: pointer !important; }
+    @keyframes niGateIn { from { opacity: 0; } to { opacity: 1; } }
+    .ni-sound-hint { position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%); z-index: 2; font: 500 10px/1 Inter, system-ui; letter-spacing: .32em; text-transform: uppercase; color: rgba(255,255,255,.42); pointer-events: none; animation: niHint 2.4s ease-in-out infinite; transition: opacity .5s; }
+    .ni-sound-hint.gone { opacity: 0; animation: none; }
+    @keyframes niHint { 50% { color: rgba(255,255,255,.7); } }
+    @media (prefers-reduced-motion: reduce) { #nameIntro { display: none !important; } }
+  </style>
+  <div id="nameIntro" role="img" aria-label="Asü"><canvas aria-hidden="true"></canvas></div>
+  
+      
+
+  
+
+  
+
+  <div id="mainContentWrap" class="relative z-20 flex-1 max-w-5xl mx-auto w-full px-5 sm:px-8 py-6 lg:py-12 flex flex-col justify-center">
+
+    <!-- VIEW 1: HOME PAGE (Clean 6 Grids) -->
+    <section id="view-home" class="view-panel"><!-- Wii GX coverflow stage: the domain cases, scroll-wheel steerable on hover -->
+      <div id="wiiCoverStage" class="w-full mx-auto">
+
+        <!-- Grid 1: Movies -->
+        <div 
+          onclick="navigateTo('movies')" 
+          class="domain-card group cursor-pointer aspect-square rounded-3xl bg-slate-950/20 hover:bg-slate-900/40 border border-white/[0.08] hover:border-rose-500/40 hover:shadow-2xl hover:shadow-rose-950/20 flex flex-col items-center justify-center p-5 text-center select-none"
+        >
+          <img class="domain-art" data-channel="movies" data-src="assets/852a0d38386375fb.webp" data-cycle-ms="1540" alt="" />
+          <img class="domain-art" data-channel="movies" data-src="assets/gif-movies-0lIezs3DUujL3pdMzg.webp" data-cycle-ms="1599" alt="" />
+          <img class="domain-art" data-channel="movies" data-src="assets/gif-movies-2OZvZ2Ex4V0SlQcKjW.webp" data-cycle-ms="2132" alt="" />
+          <img class="domain-art" data-channel="movies" data-src="assets/gif-movies-3o7rc0qU6m5hneMsuc.webp" data-cycle-ms="2400" alt="" />
+          <img class="domain-art" data-channel="movies" data-src="assets/gif-movies-3ohA2E6T93daJvnX20.webp" data-cycle-ms="8532" alt="" />
+          <img class="domain-art" data-channel="movies" data-src="assets/gif-movies-5WkAJnhwkpj0quGk1g.webp" data-cycle-ms="1750" alt="" />
+          <img class="domain-art" data-channel="movies" data-src="assets/gif-movies-7l19R9o1QULaSODY9z.webp" data-cycle-ms="5732" alt="" />
+          <img class="domain-art" data-channel="movies" data-src="assets/gif-movies-aF3sxYuPo3gNeksFyz.webp" data-cycle-ms="2732" alt="" />
+          <img class="domain-art" data-channel="movies" data-src="assets/gif-movies-EM86PNhJvA0UttIVbL.webp" data-cycle-ms="2400" alt="" />
+          <img class="domain-art" data-channel="movies" data-src="assets/gif-movies-gsfQaYI6szUtO.webp" data-cycle-ms="2000" alt="" />
+          <img class="domain-art" data-channel="movies" data-src="assets/gif-movies-l0NwGpoOVLTAyUJSo.webp" data-cycle-ms="2732" alt="" />
+          <img class="domain-art" data-channel="movies" data-src="assets/gif-movies-Nw4x3MWogqQZc08It4.webp" data-cycle-ms="6466" alt="" />
+          <img class="domain-art" data-channel="movies" data-src="assets/gif-movies-oagcrAZu2IvV0ijkiX.webp" data-cycle-ms="2132" alt="" />
+          <img class="domain-art" data-channel="movies" data-src="assets/gif-movies-pEBS2aHPRsomMAIQvv.webp" data-cycle-ms="3666" alt="" />
+          <img class="domain-art" data-channel="movies" data-src="assets/gif-movies-RXQpFsQ8ID9zsVAjyx.webp" data-cycle-ms="2799" alt="" />
+          <img class="domain-art" data-channel="movies" data-src="assets/gif-movies-vDjkGhWcLrbjRpqwhM.webp" data-cycle-ms="4003" alt="" />
+          <span class="text-3xl sm:text-4xl mb-2.5 p-3 rounded-2xl bg-white/[0.03] border border-white/5 text-rose-400/70 group-hover:text-rose-400 opacity-60 group-hover:opacity-100 group-hover:scale-105 transition-all">
+            🎬
+          </span>
+          <h2 class="text-sm sm:text-base font-semibold tracking-wider uppercase font-mono text-slate-300/70 group-hover:text-white transition-colors">
+            Movies
+          </h2>
+        </div>
+
+        <!-- Grid 2: Sports -->
+        <div 
+          onclick="navigateTo('sports')" 
+          class="domain-card group cursor-pointer aspect-square rounded-3xl bg-slate-950/20 hover:bg-slate-900/40 border border-white/[0.08] hover:border-amber-500/40 hover:shadow-2xl hover:shadow-amber-950/20 flex flex-col items-center justify-center p-5 text-center select-none"
+        >
+<img class="domain-art" data-channel="sports" data-src="assets/6d98b0c8f0a268cb.webp" data-cycle-ms="2140" alt="" />
+<img class="domain-art" data-channel="sports" data-src="assets/783c07936f4738fd.webp" data-cycle-ms="5760" alt="" />
+<img class="domain-art" data-channel="sports" data-src="assets/7a7d06bc8f9e9e6f.webp" data-cycle-ms="1120" alt="" />
+<img class="domain-art" data-channel="sports" data-src="assets/4e6774a72aeb1bc1.webp" data-cycle-ms="4190" alt="" />
+<img class="domain-art" data-channel="sports" data-src="assets/32991f650ee9955d.webp" data-cycle-ms="2870" alt="" />
+<img class="domain-art" data-channel="sports" data-src="assets/55fd8b86a029e326.webp" data-cycle-ms="3540" alt="" />
+<img class="domain-art" data-channel="sports" data-src="assets/9e9a5c4b8c4cdf47.webp" data-cycle-ms="5200" alt="" />
+          <img class="domain-art" data-channel="sports" data-src="assets/gif-sports-koHBCBjWE7sKdUEXkP.webp" data-cycle-ms="3466" alt="" />
+          <img class="domain-art" data-channel="sports" data-src="assets/gif-sports-KXywTfPTjPqDK8oVe5.webp" data-cycle-ms="3010" alt="" />
+          <img class="domain-art" data-channel="sports" data-src="assets/gif-sports-PnPU9GhN3V7oVizSHG.webp" data-cycle-ms="2332" alt="" />
+          <img class="domain-art" data-channel="sports" data-src="assets/gif-sports-r1IMdmkhUcpzy.webp" data-cycle-ms="3399" alt="" />
+          <img class="domain-art" data-channel="sports" data-src="assets/gif-sports-UzvlLpSulVBn7ZIucS.webp" data-cycle-ms="2599" alt="" />
+          <span class="text-3xl sm:text-4xl mb-2.5 p-3 rounded-2xl bg-white/[0.03] border border-white/5 text-amber-400/70 group-hover:text-amber-400 opacity-60 group-hover:opacity-100 group-hover:scale-105 transition-all">
+            ⚽
+          </span>
+          <h2 class="text-sm sm:text-base font-semibold tracking-wider uppercase font-mono text-slate-300/70 group-hover:text-white transition-colors">
+            Sports
+          </h2>
+        </div>
+
+<div 
+          onclick="handleStorageClick()" 
+          class="domain-card group cursor-pointer aspect-square rounded-3xl bg-slate-950/20 hover:bg-slate-900/40 border border-white/[0.08] hover:border-sky-500/40 hover:shadow-2xl hover:shadow-sky-950/20 flex flex-col items-center justify-center p-5 text-center select-none"
+        >
+          <img class="domain-art" data-channel="storage" data-src="assets/74facf2443e2cb9c.webp" alt="" />
+          <span class="text-3xl sm:text-4xl mb-2.5 p-3 rounded-2xl bg-white/[0.03] border border-white/5 text-sky-400/70 group-hover:text-sky-400 opacity-60 group-hover:opacity-100 group-hover:scale-105 transition-all">
+            🖼️
+          </span>
+          <h2 class="text-sm sm:text-base font-semibold tracking-wider uppercase font-mono text-slate-300/70 group-hover:text-white transition-colors">
+            Storage
+          </h2>
+        </div>
+
+<div 
+          onclick="navigateTo('games')" 
+          class="domain-card group cursor-pointer aspect-square rounded-3xl bg-slate-950/20 hover:bg-slate-900/40 border border-white/[0.08] hover:border-violet-500/40 hover:shadow-2xl hover:shadow-violet-950/20 flex flex-col items-center justify-center p-5 text-center select-none"
+        >
+          <img class="domain-art" data-channel="games" data-src="assets/9c9a24443328b506.webp" data-cycle-ms="6900" alt="" />
+          <span class="text-3xl sm:text-4xl mb-2.5 p-3 rounded-2xl bg-white/[0.03] border border-white/5 text-violet-400/70 group-hover:text-violet-400 opacity-60 group-hover:opacity-100 group-hover:scale-105 transition-all">
+            🎮
+          </span>
+          <h2 class="text-sm sm:text-base font-semibold tracking-wider uppercase font-mono text-slate-300/70 group-hover:text-white transition-colors">
+            Games
+          </h2>
+        </div>
+
+        <!-- Grid 3: Anime -->
+        <div 
+          onclick="navigateTo('downloads')" 
+          class="domain-card group cursor-pointer aspect-square rounded-3xl bg-slate-950/20 hover:bg-slate-900/40 border border-white/[0.08] hover:border-emerald-500/40 hover:shadow-2xl hover:shadow-emerald-950/20 flex flex-col items-center justify-center p-5 text-center select-none"
+        >
+          <img class="domain-art" data-channel="downloads" data-src="assets/503e6e83df8f9f43.webp" data-cycle-ms="4100" alt="" />
+          <span class="text-3xl sm:text-4xl mb-2.5 p-3 rounded-2xl bg-white/[0.03] border border-white/5 text-emerald-400/70 group-hover:text-emerald-400 opacity-60 group-hover:opacity-100 group-hover:scale-105 transition-all">
+            📥
+          </span>
+          <h2 class="text-sm sm:text-base font-semibold tracking-wider uppercase font-mono text-slate-300/70 group-hover:text-white transition-colors">
+            Downloads
+          </h2>
+        </div>
+
+<div 
+          onclick="navigateTo('anime')" 
+          class="domain-card group cursor-pointer aspect-square rounded-3xl bg-slate-950/20 hover:bg-slate-900/40 border border-white/[0.08] hover:border-pink-500/40 hover:shadow-2xl hover:shadow-pink-950/20 flex flex-col items-center justify-center p-5 text-center select-none"
+        >
+          <img class="domain-art" data-channel="anime" data-src="assets/f350cea57f767328.webp" data-cycle-ms="1400" alt="" />
+          <img class="domain-art" data-channel="anime" data-src="assets/34e85a1bcabce067.webp" data-cycle-ms="1700" alt="" />
+          <img class="domain-art" data-channel="anime" data-src="assets/055dbe06a7e143a1.webp" data-cycle-ms="3440" alt="" />
+          <img class="domain-art" data-channel="anime" data-src="assets/79a57e4d3aa223a2.webp" data-cycle-ms="3560" alt="" />
+          <img class="domain-art" data-channel="anime" data-src="assets/dced7dff50bf83ef.webp" data-cycle-ms="3680" alt="" />
+                    <img class="domain-art" data-channel="anime" data-src="assets/ad4ef3eb2bc9e925.webp" data-cycle-ms="2470" alt="" />
+          <img class="domain-art" data-channel="anime" data-src="assets/gif-anime-4eTuzu8xIEqdDfPu9J.webp" data-cycle-ms="4999" alt="" />
+          <img class="domain-art" data-channel="anime" data-src="assets/gif-anime-8vUueobR5U31nOaz3G.webp" data-cycle-ms="1599" alt="" />
+          <img class="domain-art" data-channel="anime" data-src="assets/gif-anime-DSxKEQoQix9hC.webp" data-cycle-ms="2500" alt="" />
+          <img class="domain-art" data-channel="anime" data-src="assets/gif-anime-eSwGh3YK54JKU.webp" data-cycle-ms="1537" alt="" />
+          <img class="domain-art" data-channel="anime" data-src="assets/gif-anime-eWpec5l3sOD1p9Wmb5.webp" data-cycle-ms="3332" alt="" />
+          <img class="domain-art" data-channel="anime" data-src="assets/gif-anime-hzx9toaSQPHRm.webp" data-cycle-ms="960" alt="" />
+          <img class="domain-art" data-channel="anime" data-src="assets/gif-anime-jh7F7XwHTywg85ekdl.webp" data-cycle-ms="1266" alt="" />
+          <img class="domain-art" data-channel="anime" data-src="assets/gif-anime-LHy9iUZDBxjEwNexJm.webp" data-cycle-ms="1866" alt="" />
+          <img class="domain-art" data-channel="anime" data-src="assets/gif-anime-JmLuvXM4jzQ47YIkDg.webp" data-cycle-ms="1066" alt="" />
+                    <span class="text-3xl sm:text-4xl mb-2.5 p-3 rounded-2xl bg-white/[0.03] border border-white/5 text-pink-400/70 group-hover:text-pink-400 opacity-60 group-hover:opacity-100 group-hover:scale-105 transition-all">
+            ⛩️
+          </span>
+          <h2 class="text-sm sm:text-base font-semibold tracking-wider uppercase font-mono text-slate-300/70 group-hover:text-white transition-colors">
+            Anime
+          </h2>
+        </div>
+
+      <div onclick="window.open('https://5amjournal.netlify.app/','_blank','noopener')" data-channel="journal" class="domain-card group cursor-pointer"><img class="hub-journal-art" src="assets/journal.svg" alt="5am Journal — protect your capital, protect your clarity"><h2>5am Journal</h2></div></div>
+
+<div id="hubCategories" hidden></div><span id="wiiClock" hidden></span>
+</section>
+<!-- VIEW: STORAGE LOCKED SCREEN (Stealth & Secure) -->
+    <section id="view-storage-locked" class="view-panel hidden space-y-6">
+      <div class="flex items-center justify-start pb-4 border-b border-white/10">
+        <button onclick="navigateTo('home')" class="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-slate-900/80 border border-white/10 hover:border-white/20 text-slate-400 hover:text-white transition-all text-xs font-mono">
+          <span>←</span> Back to Domain
+        </button>
+      </div>
+
+      <div class="min-h-[55vh] flex flex-col items-center justify-center text-center p-8 rounded-3xl bg-slate-950/60 border border-white/10 relative overflow-hidden select-none" onclick="resetUnlockSequence()">
+        <!-- Subtle ambient backlight -->
+        <div class="absolute -top-24 w-80 h-80 bg-rose-500/5 rounded-full blur-3xl pointer-events-none"></div>
+
+        <div class="relative z-10 flex flex-col items-center space-y-4">
+          <div class="space-y-1">
+            <span class="text-[10px] font-mono tracking-widest uppercase text-slate-500 bg-white/[0.03] border border-white/5 px-3 py-1 rounded-full">
+              RESTRICTED PARTITION
+            </span>
+            <h2 id="lockedStatusTitle" class="text-2xl sm:text-3xl font-black font-mono tracking-wider text-white">
+              LOCKED
+            </h2>
+            <p id="lockedSubText" class="text-xs font-mono text-slate-500 max-w-xs pt-1">
+              Storage is closed on this browser.
+            </p>
+          </div>
+
+          <!-- Key-code progress: one dot per registered "5" -->
+          <div id="unlockProgressDots" style="opacity:0;transition:opacity .25s ease" class="flex gap-1.5 justify-center pt-1">
+            <span class="w-1.5 h-1.5 rounded-full bg-slate-700 transition-colors"></span>
+            <span class="w-1.5 h-1.5 rounded-full bg-slate-700 transition-colors"></span>
+            <span class="w-1.5 h-1.5 rounded-full bg-slate-700 transition-colors"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW: STORAGE CONTENT -->
+    <section id="view-storage" class="view-panel hidden space-y-4">
+      <div id="storageActionsRow" class="flex items-center justify-between pb-2.5 border-b border-white/10">
+        <div class="flex items-center gap-2">
+          <button id="storageBackBtn" onclick="handleStorageBackClick()" title="Back to home grid" class="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-slate-900/80 border border-white/10 hover:border-sky-500/40 text-slate-300 hover:text-white transition-all text-xs font-mono">
+            <span>←</span> <span id="storageBackBtnLabel">Back to Domain</span>
+          </button>
+          <button id="folderShuffleBtn" onclick="toggleFolderShuffle()" title="One-pass random playback of playable links and uploaded videos in this Storage view" style="display:none" class="items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/80 border border-white/10 hover:border-violet-400/50 text-slate-300 hover:text-violet-200 transition-all text-xs font-mono">
+            <span>🔀</span> <span id="folderShuffleBtnLabel">Shuffle</span>
+          </button>
+          <button id="storageLockBtn" onclick="lockStorageNow()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/80 border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 text-xs font-mono transition-colors" title="Lock Storage">
+            <span>🔒</span> Lock
+          </button>
+
+          <!-- TASK 1: Batch Select Mode toggle (top-left, clean) -->
+          <button id="selectModeBtn" onclick="toggleSelectMode()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/80 border border-white/10 hover:border-violet-500/40 text-slate-300 hover:text-white text-xs font-mono transition-colors" title="Select multiple items (batch mode)">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"></path></svg>
+            <span id="selectModeBtnLabel">Select</span>
+          </button>
+
+          <!-- TASK 1: Batch delete — appears next to Select while Select Mode is ON -->
+          <button id="batchDeleteBtn" onclick="deleteSelectedItems()" class="hidden flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 hover:bg-rose-500/30 hover:text-white text-xs font-mono font-bold transition-colors" title="Delete all selected items at once">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+            Delete (<span id="batchDeleteCount">0</span>)
+          </button>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button id="storageCreateFolderBtn" onclick="openCreateFolderModal()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 border border-white/10 hover:border-sky-500/40 text-slate-300 hover:text-white text-xs font-mono transition-colors">
+            <span>📁</span> + Folder
+          </button>
+          <button id="storageCreateLinkBtn" onclick="openStorageLinkModal()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 border border-white/10 hover:border-violet-500/40 text-violet-300 hover:text-white text-xs font-mono transition-colors">
+            <span>🔗</span> + Link / Video
+          </button>
+          <input 
+            type="file" 
+            id="imageFileInput" 
+            accept="image/*,video/*,.txt,text/plain" 
+            multiple 
+            class="hidden" 
+            onchange="handleFileUpload(event)"
+          />
+          <button id="storageUploadBtn" onclick="document.getElementById('imageFileInput').click()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-500/20 border border-sky-500/40 text-sky-400 hover:bg-sky-500/30 text-xs font-mono font-bold transition-colors" title="Upload images, videos (mp4/webm/mov...), or a .txt file full of links (auto-detected)">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4"></path></svg>
+            Upload Images / Videos / TXT
+          </button>
+        </div>
+      </div>
+
+      <!-- Storage Header with Dynamic Breadcrumbs -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-center gap-2">
+          <h2 class="text-xl sm:text-2xl font-black text-white flex items-center gap-2.5">
+            <span class="text-sky-400">🖼</span> Storage
+          </h2>
+          <!-- Breadcrumb Navigation -->
+          <div id="storageBreadcrumb" class="flex items-center gap-2 text-xs font-mono text-slate-400 pl-2 border-l border-white/10"></div>
+        </div>
+        
+        <div class="flex items-center gap-2 w-full sm:w-auto">
+          <!-- Sort preference (persists to domain_asu_img_sort) -->
+          <select 
+            id="storageSortSelect" 
+            onchange="handleSortChange(this.value)" 
+            class="px-2.5 py-1.5 rounded-xl bg-slate-900/80 border border-white/10 text-xs font-mono text-slate-300 focus:outline-none focus:border-sky-500 cursor-pointer flex-shrink-0"
+            title="Image sort order"
+          >
+            <option value="newest">🕒 Newest</option>
+            <option value="oldest">🕓 Oldest</option>
+            <option value="name">🔤 Name</option>
+            <option value="custom">✋ Custom</option>
+          </select>
+          <input 
+            type="text" 
+            id="search-images" 
+            placeholder="Filter storage items..." 
+            class="px-3 py-1.5 rounded-xl bg-slate-900/80 border border-white/10 text-xs font-mono text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-sky-500 w-full sm:w-64"
+          />
+        </div>
+      </div>
+
+      <!-- Folders Section (Visible at Root Level) -->
+      <div id="foldersContainerWrapper" class="space-y-2">
+        <h3 class="text-xs font-mono uppercase tracking-wider text-slate-400 font-bold flex items-center gap-2">
+          <span>📁</span> Folders
+        </h3>
+        <div id="foldersGrid" class="grid gap-3 grid-cols-[repeat(auto-fill,minmax(215px,1fr))]"></div>
+      </div>
+
+      <!-- Drag & Drop Zone -->
+      <div 
+        id="dropZone" 
+        class="border-2 border-dashed border-white/15 hover:border-sky-500/60 rounded-3xl p-4 text-center bg-slate-900/40 backdrop-blur-md transition-all cursor-pointer"
+        onclick="document.getElementById('imageFileInput').click()"
+      >
+        <p class="text-sm font-semibold text-slate-300 mb-1">
+          Drag & drop photos, videos, wallpapers, or a <span class="text-violet-300 font-mono">.txt</span> full of links into <span id="dropZoneTargetLabel" class="text-sky-400 font-mono">Storage Root</span>
+        </p>
+        <p class="text-xs font-mono text-slate-500">
+          Or press <kbd class="px-1.5 py-0.5 rounded bg-slate-800 border border-white/10 text-sky-400">Ctrl+V</kbd> anywhere to paste screenshots or link lists — URLs are detected automatically
+        </p>
+      </div>
+
+      <!-- Stored Links Section in Storage -->
+      <div id="storageLinksWrapper" class="space-y-2">
+        <h3 class="text-xs font-mono uppercase tracking-wider text-slate-400 font-bold flex items-center gap-2">
+          <span>🔗</span> Stored Links
+        </h3>
+        <div id="storageLinksGrid" class="grid gap-3 grid-cols-[repeat(auto-fill,minmax(185px,1fr))]"></div>
+      </div>
+
+      <!-- Image Grid Gallery -->
+      <div id="imagesGalleryWrapper" class="space-y-2">
+        <h3 id="gallerySectionTitle" class="text-xs font-mono uppercase tracking-wider text-slate-400 font-bold flex items-center gap-2">
+          <span>🖼</span> Images
+        </h3>
+        <div id="imagesGalleryContainer" class="grid gap-4 pt-1 grid-cols-[repeat(auto-fill,minmax(240px,1fr))]"></div>
+      </div>
+
+      <!-- Uploaded Video Files: kept separate below Images; Stored Links stays above -->
+      <div id="storageVideosWrapper" class="space-y-2 hidden">
+        <h3 id="storageVideosTitle" class="text-xs font-mono uppercase tracking-wider text-slate-400 font-bold flex items-center gap-2">
+          <span>🎬</span> Uploaded Videos
+        </h3>
+        <div id="storageVideosContainer" class="grid gap-4 pt-1 grid-cols-[repeat(auto-fill,minmax(240px,1fr))]"></div>
+      </div>
+
+      <!-- Empty State -->
+      <div id="emptyImagesState" class="hidden text-center py-16 border border-white/5 rounded-3xl bg-slate-900/30">
+        <span class="text-4xl mb-2 block">🌌</span>
+        <p class="text-sm font-mono text-slate-400">No images, videos or links in this folder yet.</p>
+        <p class="text-xs text-slate-500 mt-1">Upload files, paste images, or add video links to save here.</p>
+      </div>
+
+      <!-- Vault Backup: manual JSON export and non-destructive restore -->
+      <div id="vaultBackupPanel" class="mt-4 rounded-2xl border border-white/10 bg-slate-900/60 p-4 space-y-3">
+        <div class="flex items-center gap-2 text-[11px] font-mono uppercase tracking-widest text-slate-400 font-bold">
+          <span>🛡</span> Vault Backup
+        </div>
+        <p class="text-[11px] font-mono text-slate-500 leading-relaxed">
+          Manual JSON backup: links, folders, settings, images, covers and Music Box tracks. Uploaded video files stay local and are not included. Restore merges backup data without removing destination-only items.
+        </p>
+        <div class="flex flex-wrap gap-2">
+          <button onclick="exportVaultBackup()" class="px-3 py-1.5 rounded-xl bg-sky-500/10 border border-sky-500/30 text-sky-400 hover:bg-sky-500/20 text-xs font-mono transition-colors">
+            ⬇ Export backup file
+          </button>
+          <button onclick="document.getElementById('restoreBackupInput').click()" class="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 text-xs font-mono transition-colors">
+            ⬆ Restore from file
+          </button>
+          <input type="file" id="coverFileInput" accept="image/*" class="hidden" onchange="handleCoverFile(this.files && this.files[0]); this.value='';">
+          <input type="file" id="restoreBackupInput" accept=".json,application/json" class="hidden" onchange="handleRestoreBackupFile(this.files && this.files[0]); this.value='';">
+        </div>
+      </div>
+
+
+    </section>
+
+    <section id="view-movies" class="view-panel private-category hidden space-y-6">
+      <div class="private-heading">
+        <h2 class="text-2xl sm:text-3xl font-black text-white flex items-center gap-3">
+          <span class="text-rose-400">🎬</span> Movies & Series
+        </h2>
+      </div>
+      <div class="private-toolbar flex items-center justify-between pb-4 border-b border-white/10">
+        <button onclick="openCreateCatFolderModal('movies')" class="px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 hover:bg-amber-500/20 text-xs font-mono transition-colors">+ Folder</button>
+          <button onclick="navigateTo('home')" class="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-slate-900/80 border border-white/10 hover:border-rose-500/40 text-slate-300 hover:text-white transition-all text-xs font-mono">
+          <span>←</span> Back to Domain
+        </button>
+
+        <div class="flex items-center gap-2">
+          <input 
+            type="text" 
+            id="search-movies" 
+            placeholder="Search movie portals..." 
+            class="px-3 py-1.5 rounded-xl bg-slate-900/80 border border-white/10 text-xs font-mono text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-rose-500 w-44 sm:w-64"
+          />
+          <button onclick="openAddModal('movies')" class="px-3 py-1.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 hover:bg-rose-500/20 text-xs font-mono transition-colors">
+            + Add Link
+          </button>
+        </div>
+      </div>
+
+
+
+      <div class="space-y-2 pt-2">
+        <div class="wii-zone-label"><span class="text-amber-300/80">★</span> Favourites</div>
+        <div id="moviesFavGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4"></div>
+        <div class="wii-channel-divider"></div>
+        <div class="wii-zone-label"><span class="text-slate-400/70">≡</span> All links</div>
+        <div id="moviesAllGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4"></div>
+      </div>
+    </section>
+
+    <section id="view-sports" class="view-panel private-category hidden space-y-6">
+      <div class="private-heading">
+        <h2 class="text-2xl sm:text-3xl font-black text-white flex items-center gap-3">
+          <span class="text-amber-400">⚽</span> Live Sports & Matches
+        </h2>
+      </div>
+      <div class="private-toolbar flex items-center justify-between pb-4 border-b border-white/10">
+        <button onclick="openCreateCatFolderModal('sports')" class="px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 hover:bg-amber-500/20 text-xs font-mono transition-colors">+ Folder</button>
+          <button onclick="navigateTo('home')" class="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-slate-900/80 border border-white/10 hover:border-amber-500/40 text-slate-300 hover:text-white transition-all text-xs font-mono">
+          <span>←</span> Back to Domain
+        </button>
+
+        <div class="flex items-center gap-2">
+          <input 
+            type="text" 
+            id="search-sports" 
+            placeholder="Search sports streams..." 
+            class="px-3 py-1.5 rounded-xl bg-slate-900/80 border border-white/10 text-xs font-mono text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-amber-500 w-44 sm:w-64"
+          />
+          <button onclick="openAddModal('sports')" class="px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 hover:bg-amber-500/20 text-xs font-mono transition-colors">
+            + Add Link
+          </button>
+        </div>
+      </div>
+
+
+
+      <div class="space-y-2 pt-2">
+        <div class="wii-zone-label"><span class="text-amber-300/80">★</span> Favourites</div>
+        <div id="sportsFavGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4"></div>
+        <div class="wii-channel-divider"></div>
+        <div class="wii-zone-label"><span class="text-slate-400/70">≡</span> All links</div>
+        <div id="sportsAllGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4"></div>
+      </div>
+    </section>
+
+    <section id="view-anime" class="view-panel private-category hidden space-y-6">
+      <div class="private-heading">
+        <h2 class="text-2xl sm:text-3xl font-black text-white flex items-center gap-3">
+          <span class="text-pink-400">⛩️</span> Anime Portals & Hubs
+        </h2>
+      </div>
+      <div class="private-toolbar flex items-center justify-between pb-4 border-b border-white/10">
+        <button onclick="openCreateCatFolderModal('anime')" class="px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 hover:bg-amber-500/20 text-xs font-mono transition-colors">+ Folder</button>
+          <button onclick="navigateTo('home')" class="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-slate-900/80 border border-white/10 hover:border-pink-500/40 text-slate-300 hover:text-white transition-all text-xs font-mono">
+          <span>←</span> Back to Domain
+        </button>
+
+        <div class="flex items-center gap-2">
+          <input 
+            type="text" 
+            id="search-anime" 
+            placeholder="Search anime hubs & sub/dub..." 
+            class="px-3 py-1.5 rounded-xl bg-slate-900/80 border border-white/10 text-xs font-mono text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-pink-500 w-44 sm:w-64"
+          />
+          <button onclick="openAddModal('anime')" class="px-3 py-1.5 rounded-xl bg-pink-500/10 border border-pink-500/30 text-pink-400 hover:bg-pink-500/20 text-xs font-mono transition-colors">
+            + Add Link
+          </button>
+        </div>
+      </div>
+
+
+
+      <div class="space-y-2 pt-2">
+        <div class="wii-zone-label"><span class="text-amber-300/80">★</span> Favourites</div>
+        <div id="animeFavGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4"></div>
+        <div class="wii-channel-divider"></div>
+        <div class="wii-zone-label"><span class="text-slate-400/70">≡</span> All links</div>
+        <div id="animeAllGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4"></div>
+      </div>
+    </section>
+
+    <section id="view-games" class="view-panel private-category hidden space-y-6">
+      <div class="private-heading">
+        <h2 class="text-2xl sm:text-3xl font-black text-white flex items-center gap-3">
+          <span class="text-violet-400">🎮</span> Games, Emulators & Puzzles
+        </h2>
+      </div>
+      <div class="private-toolbar flex items-center justify-between pb-4 border-b border-white/10">
+        <button onclick="openCreateCatFolderModal('games')" class="px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 hover:bg-amber-500/20 text-xs font-mono transition-colors">+ Folder</button>
+          <button onclick="navigateTo('home')" class="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-slate-900/80 border border-white/10 hover:border-violet-500/40 text-slate-300 hover:text-white transition-all text-xs font-mono">
+          <span>←</span> Back to Domain
+        </button>
+
+        <div class="flex items-center gap-2">
+          <input 
+            type="text" 
+            id="search-games" 
+            placeholder="Search games, emulators, Wordle..." 
+            class="px-3 py-1.5 rounded-xl bg-slate-900/80 border border-white/10 text-xs font-mono text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-violet-500 w-44 sm:w-64"
+          />
+          <button onclick="openAddModal('games')" class="px-3 py-1.5 rounded-xl bg-violet-500/10 border border-violet-500/30 text-violet-400 hover:bg-violet-500/20 text-xs font-mono transition-colors">
+            + Add Link
+          </button>
+        </div>
+      </div>
+
+
+
+      <div class="space-y-2 pt-2">
+        <div class="wii-zone-label"><span class="text-amber-300/80">★</span> Favourites</div>
+        <div id="gamesFavGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4"></div>
+        <div class="wii-channel-divider"></div>
+        <div class="wii-zone-label"><span class="text-slate-400/70">≡</span> All links</div>
+        <div id="gamesAllGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4"></div>
+      </div>
+    </section>
+
+    <section id="view-downloads" class="view-panel private-category hidden space-y-6">
+      <div class="private-heading">
+        <h2 class="text-2xl sm:text-3xl font-black text-white flex items-center gap-3">
+          <span class="text-emerald-400">📥</span> Downloaders & Converters
+        </h2>
+      </div>
+      <div class="private-toolbar flex items-center justify-between pb-4 border-b border-white/10">
+        <button onclick="openCreateCatFolderModal('downloads')" class="px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 hover:bg-amber-500/20 text-xs font-mono transition-colors">+ Folder</button>
+          <button onclick="navigateTo('home')" class="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-slate-900/80 border border-white/10 hover:border-emerald-500/40 text-slate-300 hover:text-white transition-all text-xs font-mono">
+          <span>←</span> Back to Domain
+        </button>
+
+        <div class="flex items-center gap-2">
+          <input 
+            type="text" 
+            id="search-downloads" 
+            placeholder="Search YouTube, Insta, X downloaders..." 
+            class="px-3 py-1.5 rounded-xl bg-slate-900/80 border border-white/10 text-xs font-mono text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 w-44 sm:w-64"
+          />
+          <button onclick="openAddModal('downloads')" class="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 text-xs font-mono transition-colors">
+            + Add Link
+          </button>
+        </div>
+      </div>
+
+
+
+      <div class="space-y-2 pt-2">
+        <div class="wii-zone-label"><span class="text-amber-300/80">★</span> Favourites</div>
+        <div id="downloadsFavGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4"></div>
+        <div class="wii-channel-divider"></div>
+        <div class="wii-zone-label"><span class="text-slate-400/70">≡</span> All links</div>
+        <div id="downloadsAllGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4"></div>
+      </div>
+    </section>
+
+    <!-- VIEW: MUSIC BOX (local MP3 vault — IndexedDB 'audio' store, fully offline) -->
+    
+
+  </div>
+
+  <!-- Create Folder Modal -->
+  <div id="createFolderModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm hidden">
+    <div class="bg-slate-900 border border-white/15 rounded-3xl w-full max-w-sm shadow-2xl overflow-hidden p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-white/10 pb-3">
+        <h3 class="text-sm font-bold text-white flex items-center gap-2 font-mono">
+          <span>📁</span> Create New Folder
+        </h3>
+        <button onclick="closeCreateFolderModal()" class="text-slate-400 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+
+      <form id="createFolderForm" class="space-y-3.5">
+        <div>
+          <label class="block text-[11px] font-mono uppercase text-slate-400 mb-1">Folder Name <span class="text-sky-400">*</span></label>
+          <input 
+            type="text" 
+            id="folderNameInput" 
+            required 
+            placeholder="e.g. Wallpapers, Anime Edits..." 
+            class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-500"
+          />
+        </div>
+
+        <div class="pt-2 border-t border-white/10 flex justify-end gap-2">
+          <button type="button" onclick="closeCreateFolderModal()" class="px-4 py-1.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white transition-colors">
+            Cancel
+          </button>
+          <button type="submit" class="px-4 py-1.5 rounded-xl text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 font-mono transition-colors">
+            Create Folder
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add Link / Video to Storage Modal -->
+  <div id="storageLinkModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm hidden">
+    <div class="bg-slate-900 border border-white/15 rounded-3xl w-full max-w-md shadow-2xl overflow-hidden p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-white/10 pb-3">
+        <h3 class="text-sm font-bold text-white flex items-center gap-2 font-mono">
+          <span>🔗</span> Add Link / Video to Storage
+        </h3>
+        <button onclick="closeStorageLinkModal()" class="text-slate-400 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+
+      <form id="storageLinkForm" class="space-y-3.5">
+        <div>
+          <label class="block text-[11px] font-mono uppercase text-slate-400 mb-1">URL (Website or Video) <span class="text-violet-400">*</span></label>
+          <input 
+            type="url" 
+            id="storageLinkUrlInput" 
+            required 
+            placeholder="https://youtube.com/watch?v=... or direct link" 
+            class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs font-mono text-slate-200 focus:outline-none focus:border-violet-500"
+          />
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-mono uppercase text-slate-400 mb-1">Title <span class="text-violet-400">*</span></label>
+          <input 
+            type="text" 
+            id="storageLinkTitleInput" 
+            required 
+            placeholder="e.g. My Favorite AMV / Clip" 
+            class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs font-mono text-slate-200 focus:outline-none focus:border-violet-500"
+          />
+        </div>
+
+        <div class="pt-2 border-t border-white/10 flex justify-end gap-2">
+          <button type="button" onclick="closeStorageLinkModal()" class="px-4 py-1.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white transition-colors">
+            Cancel
+          </button>
+          <button type="submit" class="px-4 py-1.5 rounded-xl text-xs font-semibold bg-violet-500 hover:bg-violet-400 text-slate-950 font-mono transition-colors">
+            Save Item
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Edit Link / Video in Storage Modal -->
+  <div 
+    id="editStorageLinkModal" 
+    onclick="if(event.target === this) closeEditStorageLinkModal()" 
+    class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm hidden"
+  >
+    <div class="bg-slate-900 border border-white/15 rounded-3xl w-full max-w-md shadow-2xl overflow-hidden p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-white/10 pb-3">
+        <h3 class="text-sm font-bold text-white flex items-center gap-2 font-mono">
+          <span>✏️</span> Edit Stored Link / Video
+        </h3>
+        <button onclick="closeEditStorageLinkModal()" class="text-slate-400 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+
+      <form id="editStorageLinkForm" onsubmit="handleEditStorageLinkSubmit(event)" class="space-y-3.5">
+        <input type="hidden" id="editStorageLinkId" value="">
+
+        <div>
+          <label class="block text-[11px] font-mono uppercase text-slate-400 mb-1">Title <span class="text-violet-400">*</span></label>
+          <input 
+            type="text" 
+            id="editStorageLinkTitleInput" 
+            required 
+            placeholder="e.g. My Favorite AMV / Clip" 
+            class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs font-mono text-slate-200 focus:outline-none focus:border-violet-500"
+          />
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-mono uppercase text-slate-400 mb-1">URL (Website or Video) <span class="text-violet-400">*</span></label>
+          <input 
+            type="url" 
+            id="editStorageLinkUrlInput" 
+            required 
+            placeholder="https://..." 
+            class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs font-mono text-slate-200 focus:outline-none focus:border-violet-500"
+          />
+        </div>
+
+        <label class="bh-toggle" style="margin:4px 0 0">
+          <input id="editStorageLinkShowName" type="checkbox"><span class="bh-switch"></span><span>Show name</span>
+        </label>
+
+        <div class="pt-2 border-t border-white/10 flex justify-end gap-2">
+          <button type="button" onclick="closeEditStorageLinkModal()" class="px-4 py-1.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white transition-colors">
+            Cancel
+          </button>
+          <button type="submit" class="px-4 py-1.5 rounded-xl text-xs font-semibold bg-violet-500 hover:bg-violet-400 text-slate-950 font-mono transition-colors">
+            Save Changes
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Fullscreen Image Lightbox Modal -->
+  <div 
+    id="imageLightbox" 
+    onclick="handleLightboxBackdropClick(event)" 
+    class="fixed inset-0 z-50 bg-black/95 backdrop-blur-md hidden flex items-center justify-center p-0 select-none cursor-pointer"
+  >
+    <!-- Side navigation arrows (Tinder-style swipe; Ctrl+Click = side-by-side) -->
+    <button id="lightboxPrevBtn" onclick="lightboxNav(-1, event)" class="viewer-nav-btn nav-disabled left-2 sm:left-5" title="Previous image (←) • Ctrl+Click: side-by-side compare">
+      <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+    </button>
+    <button id="lightboxNextBtn" onclick="lightboxNav(1, event)" class="viewer-nav-btn nav-disabled right-2 sm:right-5" title="Next image (→) • Ctrl+Click: side-by-side compare">
+      <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+    </button>
+
+    <div class="relative w-full h-full cursor-default">
+      <div id="lightboxTopBar" class="absolute top-0 left-0 right-0 z-20 flex items-center justify-between pt-2.5 pb-10 px-3 sm:px-6 safe-top text-xs font-mono text-slate-400 gap-3 bg-gradient-to-b from-black/90 via-black/45 to-transparent">
+        <!-- Title and Date Display & In-place Renaming -->
+        <div class="flex flex-col min-w-0 pr-2">
+          <div class="flex items-center gap-2 group/edit cursor-pointer select-text" onclick="startEditingImageName()" title="Click to rename">
+            <span id="lightboxTitle" class="truncate font-bold text-sm sm:text-base text-slate-100 hover:text-sky-400 transition-colors"></span>
+            <span id="lightboxEditIcon" class="text-xs text-slate-500 group-hover/edit:text-sky-400 transition-colors" title="Click to rename">✏️</span>
+            <input 
+              id="lightboxTitleInput" 
+              type="text" 
+              class="hidden px-2.5 py-1 rounded-xl bg-slate-900 border border-sky-500 text-white font-sans text-sm focus:outline-none shadow-lg w-56 sm:w-80"
+              onblur="saveEditedImageName()" 
+              onkeydown="handleImageNameKeydown(event)"
+              onclick="event.stopPropagation()"
+            />
+          </div>
+          <span id="lightboxDate" class="text-[11px] font-mono text-slate-500 mt-0.5"></span>
+        </div>
+
+        <!-- Controls: Counter, Download, Delete, Close -->
+        <div class="flex items-center gap-2 flex-shrink-0">
+          <span id="lightboxCounter" class="text-[11px] font-mono text-slate-500 mr-1"></span>
+          <button id="lightboxDownloadBtn" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-colors flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+            Download
+          </button>
+          <button id="lightboxDeleteBtn" onclick="deleteCurrentImageFromLightbox()" class="px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-xs font-semibold transition-colors flex items-center gap-1.5" title="Delete Image">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+            Delete
+          </button>
+          <button onclick="closeLightbox()" class="text-2xl text-slate-400 hover:text-white px-2 py-0.5 leading-none transition-colors" title="Close (or click outside / Esc)">&times;</button>
+        </div>
+      </div>
+      <div id="lightboxStage" class="absolute inset-0 w-full h-full overflow-hidden">
+        <img 
+          id="lightboxImg" 
+          src="" 
+          alt="" 
+          class="lb-layer object-contain" 
+        />
+      </div>
+    </div>
+  </div>
+
+
+  <!-- Add Custom Link Modal -->
+  <div id="addLinkModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm hidden">
+    <div class="bg-slate-900 border border-white/15 rounded-3xl w-full max-w-md shadow-2xl overflow-hidden p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-white/10 pb-3">
+        <h3 class="text-base font-bold text-white flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-sky-400"></span>
+          <span id="addModalHeadingText">Add Portal / Tool Link</span>
+        </h3>
+        <button onclick="closeAddModal()" class="text-slate-400 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+
+      <form id="addLinkForm" class="space-y-3.5">
+        <div id="modalEditActions" class="modal-edit-actions hidden">
+          <button type="button" onclick="asuEditChangeCover()" title="Or press Ctrl+V to paste a copied image">Change cover</button>
+          <span class="modal-paste-hint" style="flex-basis:100%;font:10.5px Inter,system-ui;color:#9a9ca0;letter-spacing:.02em;order:9">Tip: Ctrl+V pastes a copied image as the cover</span>
+          <button type="button" id="modalRemoveCoverBtn" onclick="if (editingLinkId) removeCoverFor(editingLinkId, document.getElementById('modalTargetCategory').value)" class="hidden">Remove cover</button>
+          <button type="button" id="modalMoveOutBtn" onclick="asuEditMoveOut()" class="hidden">Move out of folder</button>
+          <button type="button" class="danger" onclick="asuEditDelete()">Delete link</button>
+        </div>
+        <input type="hidden" id="modalTargetCategory" value="movies">
+        
+        <div>
+          <label class="block text-[11px] font-mono uppercase text-slate-400 mb-1">URL <span class="text-rose-400">*</span></label>
+          <input 
+            type="url" 
+            id="linkUrlInput" 
+            required 
+            placeholder="https://..." 
+            class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-500"
+          />
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-mono uppercase text-slate-400 mb-1">Title <span class="text-rose-400">*</span></label>
+          <input 
+            type="text" 
+            id="linkTitleInput" 
+            required 
+            placeholder="e.g. My Favorite Streaming Server" 
+            class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs font-sans text-slate-200 focus:outline-none focus:border-sky-500"
+          />
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-mono uppercase text-slate-400 mb-1">Description / Notes</label>
+          <input 
+            type="text" 
+            id="linkDescInput" 
+            placeholder="Clean HD streams, fast downloads..." 
+            class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
+          />
+        </div>
+
+        <div class="pt-3 border-t border-white/10 flex justify-end gap-2">
+          <button type="button" onclick="closeAddModal()" class="px-4 py-1.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white transition-colors">
+            Cancel
+          </button>
+          <button type="submit" class="px-4 py-1.5 rounded-xl text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 font-mono transition-colors">
+            Save Link
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Notification Box -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden px-4 py-2.5 rounded-xl bg-slate-900 border border-sky-500/40 text-xs font-mono text-sky-400 shadow-2xl flex items-center gap-2">
+    <span id="toastMsg">Action complete</span>
+  </div>
+
+  <!-- TASK 2: Floating 60-Second Delete Undo Toast (bottom right) -->
+  <div id="undoToast" class="fixed bottom-5 right-5 z-[70] hidden px-4 py-3 rounded-2xl bg-slate-900/95 border border-rose-500/40 shadow-2xl shadow-rose-950/40 backdrop-blur-md flex items-center gap-3 max-w-[92vw] relative overflow-hidden">
+    <span class="text-base flex-shrink-0">🗑️</span>
+    <div class="flex flex-col min-w-0">
+      <span id="undoToastMsg" class="text-xs font-mono text-slate-100 truncate">Image deleted</span>
+      <span class="text-[10px] font-mono text-slate-500">Any click dismisses • auto-hides in 60s</span>
+    </div>
+    <span class="text-slate-600 flex-shrink-0">•</span>
+    <button id="undoToastBtn" onclick="handleUndoToastClick(event)" class="flex-shrink-0 px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/50 text-rose-200 hover:text-white text-xs font-mono font-bold transition-colors">
+      Undo
+    </button>
+    <div id="undoToastBar" class="absolute bottom-0 left-0 h-[2px] bg-rose-500/80 w-full"></div>
+  </div>
+
+  <!-- TASK 3: Theater Mode — in-app viewer EXCLUSIVELY for Storage links/videos.
+       Category links (Movies/Sports/Anime/Games/Downloads) never reach this overlay;
+       they keep launching externally via window.open(url, '_blank'). -->
+  <div id="theaterModal" onclick="if(event.target === this) closeTheater()" class="fixed inset-0 z-[55] hidden flex items-center justify-center p-3 sm:p-6 bg-black/95 backdrop-blur-md select-none">
+    <div class="theater-fit flex flex-col" onclick="event.stopPropagation()">
+      <div class="theater-header-row flex items-center justify-between gap-3 pb-3 px-1">
+        <div class="theater-header-title flex items-center gap-2.5 min-w-0">
+          <span class="text-[10px] font-mono uppercase tracking-widest text-violet-300 border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 rounded-full flex-shrink-0">▶ Theater</span>
+          <span id="theaterTitle" class="text-xs font-mono text-slate-300 truncate flex-1 min-w-0"></span>
+          <span id="theaterCounter" class="text-[10px] font-mono text-slate-500 flex-shrink-0"></span>
+        </div>
+        <div class="theater-header-controls">
+          <button id="theaterShufflePrevBtn" onclick="shuffleRewind()" style="display:none;" disabled class="px-3 py-1.5 rounded-xl bg-violet-500/10 hover:bg-violet-500/25 border border-violet-400/30 hover:border-violet-400/50 text-violet-200 hover:text-white text-xs font-mono transition-colors disabled:opacity-40 disabled:cursor-not-allowed" title="Rewind one item in the current shuffle queue" aria-label="Rewind one item">
+            ⏮ <span class="theater-control-label">Rewind</span>
+          </button>
+          <button id="theaterShuffleNextBtn" onclick="shuffleAdvance()" style="display:none;" disabled class="px-3 py-1.5 rounded-xl bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/40 text-violet-200 hover:text-white text-xs font-mono transition-colors disabled:opacity-40 disabled:cursor-not-allowed" title="Skip to the next item in the current shuffle queue" aria-label="Shuffle Next">
+            ⏭ <span class="theater-control-label">Shuffle Next</span>
+          </button>
+          <button id="theaterFullscreenBtn" onclick="toggleTheaterFullscreen()" class="px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-white/10 text-slate-300 hover:text-white text-xs font-mono transition-colors" title="Keep Theater fullscreen while Shuffle changes videos" aria-label="Fullscreen">
+            ⛶ <span class="theater-control-label">Fullscreen</span>
+          </button>
+          <button onclick="openTheaterExternal()" class="px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-white/10 text-slate-300 hover:text-white text-xs font-mono transition-colors" title="Open the original link in a new tab" aria-label="Open in new tab">
+            ↗ <span class="theater-control-label">New Tab</span>
+          </button>
+          <button id="theaterDeleteBtn" onclick="deleteCurrentTheaterVideo()" class="px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-rose-500/20 border border-white/10 hover:border-rose-500/40 text-slate-300 hover:text-rose-300 text-xs font-mono transition-colors" title="Delete this video from Storage (Ctrl+Z to Undo)" aria-label="Delete from Storage">
+            🗑 <span class="theater-control-label">Delete</span>
+          </button>
+          <button onclick="closeTheater()" class="px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-rose-500/20 border border-white/10 hover:border-rose-500/40 text-slate-300 hover:text-rose-300 text-xs font-mono transition-colors" title="Close Theater (Esc)" aria-label="Close Theater">
+            ✕ <span class="theater-control-label">Close</span>
+          </button>
+        </div>
+      </div>
+      <div id="theaterStage" class="relative w-full aspect-video rounded-2xl overflow-hidden border border-white/10 bg-black shadow-2xl shadow-black/60"></div>
+    </div>
+
+    <!-- Side navigation arrows (swipe between playable links; Ctrl+Click = side-by-side) -->
+    <button id="theaterPrevBtn" onclick="theaterNav(-1, event)" class="viewer-nav-btn nav-disabled left-1 sm:left-4" title="Previous link (←) • Ctrl+Click: side-by-side compare">
+      <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+    </button>
+    <button id="theaterNextBtn" onclick="theaterNav(1, event)" class="viewer-nav-btn nav-disabled right-1 sm:right-4" title="Next link (→) • Ctrl+Click: side-by-side compare">
+      <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+    </button>
+  </div>
+
+  <!-- Duplicate Warning Modal — Proceed/Cancel gate for every add flow -->
+  <div id="dupWarnModal" onclick="if (event.target === this) resolveDupWarn(false)" class="fixed inset-0 z-[80] hidden flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+    <div class="bg-slate-900 border border-amber-500/30 rounded-3xl w-full max-w-md shadow-2xl shadow-amber-950/20 p-6 space-y-4">
+      <div class="flex items-center gap-3">
+        <span class="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-lg flex-shrink-0">⚠️</span>
+        <div>
+          <h3 class="text-sm font-bold text-white uppercase tracking-wider font-mono">Already exists</h3>
+          <p class="text-[10px] font-mono text-amber-300/70">Duplicate check</p>
+        </div>
+      </div>
+      <p id="dupWarnText" class="text-xs font-mono text-slate-300 leading-relaxed"></p>
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button id="dupWarnCancelBtn" onclick="resolveDupWarn(false)" class="px-4 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-white/10 text-slate-300 hover:text-white text-xs font-mono font-bold transition-colors">
+          Cancel
+        </button>
+        <button id="dupWarnProceedBtn" onclick="resolveDupWarn(true)" class="px-4 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 hover:text-amber-200 text-xs font-mono font-bold transition-colors">
+          Proceed
+        </button>
+      </div>
+    </div>
+  </div>
+
+  
+
+  
+<script id="hubTrackpadNavigation">
+document.addEventListener('DOMContentLoaded', () => {
+  const stage = document.getElementById('wiiCoverStage');
+  const journalIndex = wiiCovers().findIndex(card => card.dataset.channel === 'journal');
+  if (journalIndex >= 0) { wiiActiveIndex = journalIndex; layoutWiiCoverflow(); }
+  let total = 0, lastEvent = 0, lastStep = -Infinity;
+  stage.addEventListener('wheel', event => {
+    if (event.ctrlKey || document.documentElement.classList.contains('ni-intro') || document.getElementById('view-home').classList.contains('hidden') || document.querySelector('dialog[open]')) return;
+    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+    if (!delta) return;
+    event.preventDefault();
+    const now = performance.now();
+    if (now - lastEvent > 180 || Math.sign(delta) !== Math.sign(total)) total = 0;
+    lastEvent = now;
+    total += delta * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1);
+    if (Math.abs(total) >= 55 && now - lastStep >= 450) {
+      wiiShift(Math.sign(total)); total = 0; lastStep = now;
+    }
+  }, { passive: false });
+});
+</script>
+</body>
+</html>
