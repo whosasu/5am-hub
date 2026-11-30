@@ -2,6 +2,10 @@
 <html lang="en" class="dark ni-intro">
 <head><link rel="stylesheet" href="utilities.css">
   <meta charset="UTF-8">
+  <!-- Media hosts (X/Twitter video especially) answer 403 when the page's address is sent as the referrer.
+       Send none, as when opened from a local file. Video elements have no per-element setting, so it must
+       be page-wide; embedded players opt back in (see buildTheaterMediaEl in app.js). -->
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>ASÜ — The Hub</title><meta name="description" content="A personal directory for movies, anime, games, sports and your daily journal.">
   <!-- ===== Installable PWA: iPhone "Add to Home Screen" + Android/Chrome install =====
