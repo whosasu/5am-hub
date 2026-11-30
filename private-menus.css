@@ -197,6 +197,7 @@ body:not(.gx-full) #mainContentWrap.full-bleed{max-width:none!important;padding:
 @media(min-width:1024px){body:not(.gx-full) #mainContentWrap.full-bleed{padding:12px 16px 60px!important}}
 #view-storage #storageLinksGrid,#view-storage #imagesGalleryContainer,#view-storage #storageVideosContainer{grid-template-columns:repeat(auto-fill,minmax(250px,1fr))!important;gap:14px!important}
 #view-storage #foldersGrid{grid-template-columns:repeat(auto-fill,minmax(280px,1fr))!important;gap:14px!important}
+@media(min-width:701px){#view-storage #imagesGalleryContainer{grid-template-columns:repeat(5,minmax(0,1fr))!important}}
 @media(max-width:700px){#view-storage #storageLinksGrid,#view-storage #imagesGalleryContainer,#view-storage #storageVideosContainer{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important}#view-storage #foldersGrid{grid-template-columns:1fr!important}}
 
 /* folders: glass, and the name uses all available width (actions float over on hover) */

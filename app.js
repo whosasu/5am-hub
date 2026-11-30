@@ -2788,6 +2788,8 @@
       else selectedItemKeys.add(key);
       applyCardSelectionVisual(document.getElementById(selectionCardPrefix(type) + id), type, id);
       updateSelectionToolbar();
+      // Deselecting the last item leaves select mode automatically
+      if (isSelectModeActive && selectedItemKeys.size === 0) exitSelectMode();
     }
 
     function storageMediaContainerIdForCard(card) {
@@ -3320,6 +3322,8 @@
       video.__asuExpectedMuted = video.muted;
       video.loop = folderShuffleActive ? false : true; // shuffle clips must END so the next one can start
       video.playsInline = true;
+      // twimg (X/Twitter) refuses streams with a foreign Referer (403) — send none
+      if (/twimg\.com|fxtwitter|fixupx|vxtwitter/i.test(String(src || ''))) video.referrerPolicy = 'no-referrer';
       video.preload = 'auto';
       video.__asuPrefetching = prefetchOnly;
       video.__asuPrefetchFailed = false;
@@ -3491,6 +3495,8 @@
           if (l && l.siteEmbedUrl && /^https?:/i.test(l.siteEmbedUrl)) emb = { src: l.siteEmbedUrl, label: 'Video' };
         } catch (e) {}
       }
+      // X/Twitter: the official tweet embed plays even when the raw twimg stream is refused
+      if (!emb) { const xi = extractXPostInfo(ou); if (xi) emb = { src: 'https://platform.twitter.com/embed/Tweet.html?dnt=true&theme=dark&id=' + xi.statusId, label: 'X' }; }
       return emb;
     }
     function theaterFallbackOrOverlay(video, overlayMsg) {
