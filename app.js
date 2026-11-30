@@ -353,7 +353,7 @@
 
     function navigateTo(viewName) {
       if(viewName==='storage'&&!window.hubStorageAllowed){window.hubStorageOpen?.();return}
-      if(viewName!=='home')pauseArtCycling();else if(!document.documentElement.classList.contains('ni-intro'))resumeArtCycling();
+      if(viewName!=='home')pauseArtCycling();else if(!document.documentElement.classList.contains('ni-intro'))setTimeout(resumeArtCycling,0); // after Home is unhidden below, or the restart is skipped
       closeTheater(); // Never carry Theater Mode playback across view switches
       document.querySelectorAll('.view-panel').forEach(panel => panel.classList.add('hidden'));
       // Storage and every category view get the full-screen treatment; Home keeps its own layout
