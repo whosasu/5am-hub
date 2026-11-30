@@ -6,6 +6,7 @@
    - Export defaults (hub-defaults.js)
    - Replay intro */
 (() => {
+  const HUB_VERSION = '1.0.0';   // bump on every update (shown at the bottom of Settings)
   const VOLUME_KEY = 'domain_asu_journal_volume', MOTION_KEY = 'domain_asu_sky_motion';
   const get = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } };
   const set = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
@@ -66,6 +67,13 @@
         <p class="bh-note">Default set for new browsers: all category links + cover photos as <code>hub-defaults.js</code> (place it next to index.html).</p>
         <div class="bh-actions"><button type="button" class="bh-btn" id="bhDefaults">Export defaults</button></div>
       </section>
+
+      <section class="bh-sec bh-danger">
+        <h3>Danger zone</h3>
+        <p class="bh-note">Nuke: deletes the whole Storage (links, folders, images, videos, music), every custom link, cover, favourite, the Storage code and all settings, then reloads with the defaults. Export first if you might want it back. This can't be undone.</p>
+        <div class="bh-actions"><button type="button" class="bh-btn bh-nuke" id="bhNuke">☢ Nuke everything</button></div>
+      </section>
+      <p class="bh-version">5am HUB v${HUB_VERSION}</p>
     </div>`;
   document.body.appendChild(dlg);
 
@@ -119,5 +127,27 @@
   dlg.querySelector('#bhExport').addEventListener('click', () => window.exportVaultBackup && exportVaultBackup());
   dlg.querySelector('#bhImport').addEventListener('click', () => document.getElementById('restoreBackupInput')?.click());
   dlg.querySelector('#bhDefaults').addEventListener('click', () => window.exportHubDefaults && exportHubDefaults());
+  /* Nuke: wipe this hub's data only. localStorage is shared with other sites on the same
+     github.io origin (e.g. the journal), so only the hub's own keys are removed. */
+  async function nuke() {
+    if (!confirm('Nuke everything? The whole Storage, all custom links, covers, favourites, the Storage code and all settings will be deleted. This cannot be undone.')) return;
+    if (prompt('Type NUKE to confirm') !== 'NUKE') return;
+    try {
+      const db = (typeof dbInstance !== 'undefined' && dbInstance) || await initDB();
+      await new Promise((res, rej) => {
+        const names = [...db.objectStoreNames];
+        if (!names.length) return res();
+        const tx = db.transaction(names, 'readwrite');
+        names.forEach(n => tx.objectStore(n).clear());
+        tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+      });
+    } catch (e) { alert('Could not clear the Storage database: ' + (e && e.message || e)); return; }
+    const mine = k => k && (k.startsWith('domain_asu_') || k.startsWith('asu_'));
+    for (const store of [localStorage, sessionStorage]) {
+      try { for (let i = store.length - 1; i >= 0; i--) { const k = store.key(i); if (mine(k)) store.removeItem(k); } } catch (e) {}
+    }
+    location.reload();
+  }
+  dlg.querySelector('#bhNuke').addEventListener('click', nuke);
   dlg.querySelector('#bhReplay').addEventListener('click', () => { dlg.close(); document.activeElement && document.activeElement.blur && document.activeElement.blur(); window.replayAsuIntro && replayAsuIntro(); });
 })();

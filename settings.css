@@ -112,3 +112,9 @@ body:not(.gx-full) #bhSettingsBtn,html.ni-intro:not(.ni-reveal) #bhSettingsBtn{o
 @media(max-width:520px){.bh-fields{grid-template-columns:1fr}}
 #storageCode .sc-dots b{width:10px;height:10px;border-radius:50%;border:1.5px solid rgba(255,255,255,.4);box-sizing:border-box}
 #bhReplay{margin-top:6px;position:relative;z-index:1}
+
+/* Danger zone + version */
+.bh-danger h3{color:#ffb4b4}
+.bh-btn.bh-nuke{color:#ffc9c9;border-color:rgba(255,110,110,.45);background:rgba(255,60,60,.1)}
+.bh-btn.bh-nuke:hover{background:rgba(255,60,60,.24);border-color:rgba(255,140,140,.75);color:#fff}
+.bh-version{margin:18px 0 2px;text-align:center;font:10px/1 Inter,system-ui;letter-spacing:.14em;color:rgba(255,255,255,.32);text-transform:uppercase}
