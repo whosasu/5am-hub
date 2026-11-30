@@ -6234,6 +6234,7 @@
       } catch { return null; }
     }
 
+    const STORAGE_LOCK_KEY = 'asu_hub_storage_access_v1';   // Storage password (hash), see enhancements.js
     const BACKUP_EXCLUDED_LOCAL_STORAGE_KEYS = new Set([
       'domain_asu_desktop_migration_v1'
     ]);
@@ -6287,6 +6288,7 @@
         version: 2,
         exportedAt: new Date().toISOString(),
         localStorage: ls,
+        storageLock: (() => { try { return localStorage.getItem(STORAGE_LOCK_KEY); } catch (e) { return null; } })(),
         images,
         audio,
         covers: await getAllCoversDB()
@@ -6314,7 +6316,7 @@
       }
     }
 
-    async function applyBackupPayload(data) {
+    async function applyBackupPayload(data, opts) {
       const ls = data && data.localStorage && typeof data.localStorage === 'object' && !Array.isArray(data.localStorage)
         ? data.localStorage : {};
       const exportedAt = data && typeof data.exportedAt === 'number'
@@ -6369,6 +6371,13 @@
         return fresh || fallback || 0;
       };
       const backupRecordFresh = record => recordFresh(record, exportedAt);
+      let folderIdSet = new Set();
+      function keepFolders(rec) {
+        const list = (Array.isArray(rec.folderIds) && rec.folderIds.length ? rec.folderIds : (rec.folderId ? [rec.folderId] : []))
+          .filter(id => folderIdSet.has(id));
+        return { folderId: list[0] || null, folderIds: list, timestamp: importAt, updated: importAt };
+      }
+      const track = (opts && opts.track) || { images: [], audio: [], covers: [] };
 
       // Merge list records by id. Never remove destination-only records. New
       // Storage links are deliberately recreated in Root with import-time dates.
@@ -6394,12 +6403,8 @@
               mergedById.set(id, Object.assign({}, sourceRecord));
             }
           } else if (freshStorageRootItems) {
-            mergedById.set(id, Object.assign({}, sourceRecord, {
-              folderId: null,
-              folderIds: [],
-              timestamp: importAt,
-              updated: importAt
-            }));
+            // keep the item in its own folder(s); only fall back to Root if that folder doesn't exist
+            mergedById.set(id, Object.assign({}, sourceRecord, keepFolders(sourceRecord)));
             newIds.push(id);
           } else {
             mergedById.set(id, Object.assign({}, sourceRecord));
@@ -6425,8 +6430,11 @@
         'domain_asu_storage_favs', 'domain_asu_favs', STORAGE_DELETED_KEY,
         CATEGORY_ORDER_KEY, STORAGE_IMG_ORDER_KEY, STORAGE_OVERRIDES_KEY
       ]);
-      if (hasIncomingKey(STORAGE_LINKS_KEY)) mergeRecordList(STORAGE_LINKS_KEY, true);
+      // Folders first, so links/images can be placed back inside them
       if (hasIncomingKey(STORAGE_FOLDERS_KEY)) mergeRecordList(STORAGE_FOLDERS_KEY, false);
+      const folderVal = readLocalJson(STORAGE_FOLDERS_KEY, []);
+      folderIdSet = new Set((Array.isArray(folderVal) ? folderVal : []).map(f => f && f.id).filter(Boolean));
+      if (hasIncomingKey(STORAGE_LINKS_KEY)) mergeRecordList(STORAGE_LINKS_KEY, true);
       if (hasIncomingKey(STORAGE_CUSTOM_KEY)) mergeRecordList(STORAGE_CUSTOM_KEY, false);
 
       // Set-like state is unioned so either side's favourites/removals survive.
@@ -6516,18 +6524,15 @@
         if (destinationRecord) {
           if (incomingFresh <= recordFresh(destinationRecord, 0)) continue;
           const record = Object.assign({}, sourceRecord);
+          track.images.push({ id: record.id, prev: destinationRecord });
           if (await saveImageDB(record, true)) {
             localImages.set(record.id, record);
             imgCount++;
             changed = true;
           }
         } else {
-          const record = Object.assign({}, sourceRecord, {
-            folderId: null,
-            folderIds: [],
-            timestamp: importAt,
-            updated: importAt
-          });
+          const record = Object.assign({}, sourceRecord, keepFolders(sourceRecord));
+          track.images.push({ id: record.id, prev: null });
           if (await saveImageDB(record, true)) {
             localImages.set(record.id, record);
             newImageIds.push(record.id);
@@ -6564,6 +6569,7 @@
         delete record.blobDataUrl;
         if (!record.updated && !record.timestamp) record.updated = incomingFresh || importAt;
         record.blob = blob;
+        track.audio.push({ id: record.id, prev: currentRecord || null });
         if (await addAudioToDB(record, true)) {
           localAudio.set(record.id, record);
           audCount++;
@@ -6578,6 +6584,7 @@
         const currentRecord = localCovers.get(sourceRecord.id);
         if (currentRecord && incomingFresh <= recordFresh(currentRecord, 0)) continue;
         const updated = sourceRecord.updated || incomingFresh || importAt;
+        track.covers.push({ id: sourceRecord.id, prev: currentRecord || null });
         try {
           if (await saveCoverDB(sourceRecord.id, sourceRecord.dataUrl, updated)) {
             localCovers.set(sourceRecord.id, { id: sourceRecord.id, dataUrl: sourceRecord.dataUrl, updated });
@@ -6608,10 +6615,40 @@
         const data = JSON.parse(await file.text());
         if (!data || data.app !== 'domain-asu') { showToast('Not a Domain ASU backup file'); return; }
         if (typeof confirm === 'function' && !confirm(
-          'Merge this backup into the current vault? Destination-only data will stay. New backup-only Storage links and images are added to Storage Root with import-time dates. Newer destination records are kept.'
+          'Merge this backup into the current vault? Your existing data stays. Imported links and images go back into their own folders, and the backup\'s Storage password (if any) is applied. Ctrl+Z undoes the whole import.'
         )) return;
-        const counts = await applyBackupPayload(data);
-        showToast('🛡 Merged backup: ' + counts.linkCount + ' new Root links, ' + counts.imgCount + ' images, ' + counts.audCount + ' tracks');
+        // Snapshot everything the import can touch so one Ctrl+Z rolls it all back
+        const lsBefore = {};
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (isBackupLocalStorageKey(k) || k === STORAGE_LOCK_KEY) lsBefore[k] = localStorage.getItem(k);
+        }
+        const track = { images: [], audio: [], covers: [] };
+        const counts = await applyBackupPayload(data, { track });
+        let lockApplied = false;
+        if (typeof data.storageLock === 'string' && data.storageLock) {
+          try { localStorage.setItem(STORAGE_LOCK_KEY, data.storageLock); lockApplied = true; } catch (e) {}
+        }
+        pushUndo({
+          type: 'RESTORE_BACKUP',
+          description: 'Imported backup',
+          undo: async () => {
+            for (let i = localStorage.length - 1; i >= 0; i--) {
+              const k = localStorage.key(i);
+              if ((isBackupLocalStorageKey(k) || k === STORAGE_LOCK_KEY) && !(k in lsBefore)) localStorage.removeItem(k);
+            }
+            for (const [k, v] of Object.entries(lsBefore)) localStorage.setItem(k, v);
+            for (const t of track.images.reverse()) { if (t.prev) await saveImageDB(t.prev, true); else await deleteImageDB(t.id); }
+            for (const t of track.audio.reverse()) { if (t.prev) await addAudioToDB(t.prev, true); else await deleteAudioFromDB(t.id); }
+            for (const t of track.covers.reverse()) {
+              try { coverCache.delete(t.id); } catch (e) {}
+              if (t.prev) { await saveCoverDB(t.id, t.prev.dataUrl, t.prev.updated); coverCache.set(t.id, t.prev.dataUrl); } else await deleteCoverDB(t.id);
+            }
+            await loadStorageView();
+            ['movies', 'sports', 'anime', 'games', 'downloads'].forEach(c => { try { renderCategoryCards(c); } catch (e) {} });
+          }
+        });
+        showToast('🛡 Backup imported: ' + counts.linkCount + ' links, ' + counts.imgCount + ' images, ' + counts.audCount + ' tracks' + (lockApplied ? ' · password applied' : '') + ' (Ctrl+Z to Undo)');
       } catch (err) {
         console.error('Backup restore failed:', err);
         showToast('Restore failed — invalid backup file');
