@@ -3600,6 +3600,21 @@
       video.addEventListener('error', () => {
         if (video.__asuPrefetching) { video.__asuPrefetchFailed = true; return; }
         diagLog('video ERROR code=' + (video.error && video.error.code) + ' src=' + String(video.src || src).slice(0, 70));
+        // Some hosts (WordPress hotlink rules) refuse requests WITHOUT a referrer, which
+        // is what this page sends by default. Retry a direct remote file once with the
+        // page's origin as referrer before giving up.
+        const rawSrc = String(src || '');
+        if (!video.__asuRefRetry && /^https?:/i.test(rawSrc) && !/twimg\.com|fxtwitter|fixupx|vxtwitter/i.test(rawSrc)) {
+          video.__asuRefRetry = true;
+          // The failed first load rejected the autoplay attempt: start again once data arrives
+          video.addEventListener('loadeddata', () => {
+            const ov = video.parentElement && video.parentElement.querySelector('.th-play-overlay');
+            if (ov) ov.remove();
+            video.__asuAutoplayRejected = false; video.__asuPlayPending = false;
+            if (!video.__asuUserPaused) tryPlay();
+          }, { once: true });
+          if (withReferrerForMedia(() => { video.src = rawSrc; video.load(); })) return;
+        }
         theaterFallbackOrOverlay(video, 'Media failed to load (blocked or expired) — use ↗ New Tab');
       });
 
@@ -3738,6 +3753,17 @@
       // X/Twitter: the official tweet embed plays even when the raw twimg stream is refused
       if (!emb) { const xi = extractXPostInfo(ou); if (xi) emb = { src: 'https://platform.twitter.com/embed/Tweet.html?dnt=true&theme=dark&id=' + xi.statusId, label: 'X' }; }
       return emb;
+    }
+    /* Run `start` (which must create a media request) while the page sends its
+       origin as referrer, then return to the default no-referrer. */
+    function withReferrerForMedia(start) {
+      const meta = document.querySelector('meta[name="referrer"]');
+      if (!meta) return false;
+      const prev = meta.getAttribute('content');
+      meta.setAttribute('content', 'strict-origin-when-cross-origin');
+      try { start(); } catch (e) { meta.setAttribute('content', prev); return false; }
+      setTimeout(() => meta.setAttribute('content', prev), 1500);   // request is issued well within this
+      return true;
     }
     function theaterFallbackOrOverlay(video, overlayMsg) {
       const emb = theaterEmbedFallback();
@@ -5321,6 +5347,7 @@
               muted 
               playsinline 
               preload="metadata"
+              onerror="if(!this.dataset.refRetry){this.dataset.refRetry='1';const v=this;withReferrerForMedia(()=>{v.src=v.getAttribute('src');v.load();});}"
             ></video>
             <span class="storage-badge absolute px-1 py-0.2 rounded-md bg-black/80 border border-white/10 text-[8px] font-mono text-violet-400 font-bold z-10 pointer-events-none">
               Video
