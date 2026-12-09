@@ -2010,6 +2010,12 @@
           m = u.pathname.match(/^\/embed\/(\d+)\/?$/i);
           if (m) return { src: 'https://' + u.hostname + '/embed/' + m[1] + '/', label: 'Rule34' };
         }
+        // rule34video.com (KVS engine): /video/<numeric id>/<slug>/ → /embed/<id>
+        // (the id IS in the watch URL here, unlike rule34.tube)
+        if (/(^|\.)rule34video\.(com|party)$/i.test(h)) {
+          m = u.pathname.match(/^\/(?:video|videos|embed)\/(\d+)/i);
+          if (m) return { src: 'https://' + u.hostname + '/embed/' + m[1], label: 'Rule34Video' };
+        }
         // Pornhub: viewkey param or /view/<key>
         if (/(^|\.)pornhub\.(com|org|net)$/i.test(h)) {
           const vk = u.searchParams.get('viewkey');
@@ -2339,6 +2345,19 @@
       });
     }
     // rule34.xyz is a JavaScript app with no preview tags; its CDN thumbnails follow the post id.
+    /* KVS sites keep a poster per video at a path built from its id:
+       /contents/videos_screenshots/<id rounded down to 1000>/<id>/preview.jpg.
+       Best guess: the card's <img> drops itself on error and the logo shows. */
+    function rule34videoThumb(url) {
+      try {
+        const u = new URL(url);
+        if (!/(^|\.)rule34video\.(com|party)$/i.test(u.hostname)) return '';
+        const m = u.pathname.match(/^\/(?:video|videos|embed)\/(\d+)/i);
+        if (!m) return '';
+        const id = Number(m[1]);
+        return 'https://' + u.hostname + '/contents/videos_screenshots/' + (Math.floor(id / 1000) * 1000) + '/' + id + '/preview.jpg';
+      } catch (e) { return ''; }
+    }
     function rule34xyzThumb(url) {
       try {
         const u = new URL(url);
@@ -5455,7 +5474,7 @@
           const letter = hubEscape(((item.name || item.title || domain || '?').trim()[0] || '?').toUpperCase());
           previewContent = `
             <div class="tile-art storage-logo" data-letter="${letter}">${chain.length ? `<img class="tile-logo" draggable="false" src="${chain[0]}" data-chain="${chain.slice(1).join('|')}" onload="tileLogoLoaded(this)" onerror="tileLogoFallback(this)" loading="lazy" referrerpolicy="no-referrer" alt="">` : ''}</div>
-            ${(item.previewImg || rule34xyzThumb(item.url || '')) ? `<img src="${hubEscape(item.previewImg || rule34xyzThumb(item.url || ''))}" class="storage-prev absolute inset-0 w-full h-full object-cover pointer-events-none" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" alt="">` : ''}
+            ${(item.previewImg || rule34xyzThumb(item.url || '') || rule34videoThumb(item.url || '')) ? `<img src="${hubEscape(item.previewImg || rule34xyzThumb(item.url || '') || rule34videoThumb(item.url || ''))}" class="storage-prev absolute inset-0 w-full h-full object-cover pointer-events-none" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" alt="">` : ''}
             ${siteEmbedInfo ? `<span class="storage-badge absolute px-1.5 py-0.5 rounded-md bg-black/85 border border-white/15 text-[8px] font-mono text-slate-200 font-bold z-10 pointer-events-none">${siteEmbedInfo.label}</span>` : ''}
           `;
         }        return `
