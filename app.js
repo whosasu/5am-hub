@@ -1871,6 +1871,23 @@
       return null;
     }
 
+    /* Every MP4 X offers for a video, most compatible first: H.264 (avc1) before
+       other codecs, then highest quality up to 1080p. The Theater walks this list
+       when one fails before falling back to the tweet widget. */
+    function xVideoVariants(video) {
+      const list = [];
+      (Array.isArray(video && video.variants) ? video.variants : []).forEach(v => {
+        const url = v && (v.url || v.src);
+        const type = String(v && (v.content_type || v.type) || '');
+        if (url && /^https?:/i.test(url) && (/mp4/i.test(type) || /\.mp4(\?|$)/i.test(url))) list.push({ url, bitrate: +v.bitrate || 0 });
+      });
+      if (video && video.url && !list.some(v => v.url === video.url)) list.push({ url: video.url, bitrate: 0 });
+      const height = (u) => { const m = u.match(/\/(\d+)x(\d+)\//); return m ? Math.min(+m[1], +m[2]) : 0; };
+      const score = (v) => (/\/avc1\//i.test(v.url) ? 0 : /\/(hevc|hvc1|av01|vp09)\//i.test(v.url) ? 2 : 1) * 1e9
+        - (height(v.url) > 1080 ? 0 : (v.bitrate || height(v.url) * 1000));
+      return list.sort((a, b) => score(a) - score(b)).map(v => v.url);
+    }
+
     async function resolveXPostMedia(item) {
       const xInfo = extractXPostInfo(item.url);
       if (!xInfo) return;
@@ -1882,9 +1899,11 @@
           if (tweet) {
             let thumb = null;
             let videoUrl = null;
+            let variants = null;
             if (tweet.media?.videos && tweet.media.videos.length > 0) {
               thumb = tweet.media.videos[0].thumbnail_url;
-              videoUrl = tweet.media.videos[0].url;
+              variants = xVideoVariants(tweet.media.videos[0]);
+              videoUrl = variants[0] || tweet.media.videos[0].url;
             } else if (tweet.media?.photos && tweet.media.photos.length > 0) {
               thumb = tweet.media.photos[0].url;
             }
@@ -1892,6 +1911,7 @@
             if (thumb) {
               item.previewImg = thumb;
               if (videoUrl) item.directVideoUrl = videoUrl;
+              if (variants && variants.length) item.xVariants = variants;
 
               // Persist thumbnail in storage
               const allLinks = getStorageLinks();
@@ -1899,6 +1919,7 @@
               if (target) {
                 target.previewImg = thumb;
                 if (videoUrl) target.directVideoUrl = videoUrl;
+                if (variants && variants.length) target.xVariants = variants;
                 saveStorageLinks(allLinks);
               }
 
@@ -3489,6 +3510,12 @@
         // Best-effort player flags: muted autoplay + loop (players that ignore them are harmless)
         iframe.src = src + (src.indexOf('?') === -1 ? '?' : '&') + 'autoplay=1&mute=1&loop=1';
         iframe.className = 'absolute inset-0 w-full h-full bg-black';
+        if (/platform\.twitter\.com\/embed\//i.test(src)) {
+          // The tweet widget is a ~550px card: centre it instead of pinning it top-left on a white page
+          iframe.className = 'absolute inset-y-0 h-full';
+          iframe.style.cssText = 'left:50%;transform:translateX(-50%);background:transparent;color-scheme:dark;';
+          iframe.style.setProperty('width', 'min(560px, 100%)', 'important');   // beats theater.css's 100% !important
+        }
         iframe.setAttribute('frameborder', '0');
         iframe.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen');
         iframe.setAttribute('allowfullscreen', '');
@@ -3600,6 +3627,7 @@
       video.addEventListener('error', () => {
         if (video.__asuPrefetching) { video.__asuPrefetchFailed = true; return; }
         diagLog('video ERROR code=' + (video.error && video.error.code) + ' src=' + String(video.src || src).slice(0, 70));
+        if (tryNextXVariant(video)) return;
         // Some hosts (WordPress hotlink rules) refuse requests WITHOUT a referrer, which
         // is what this page sends by default. Retry a direct remote file once with the
         // page's origin as referrer before giving up.
@@ -3613,7 +3641,15 @@
             video.__asuAutoplayRejected = false; video.__asuPlayPending = false;
             if (!video.__asuUserPaused) tryPlay();
           }, { once: true });
-          if (withReferrerForMedia(() => { video.src = rawSrc; video.load(); })) return;
+          if (withReferrerForMedia(() => { video.src = rawSrc; video.load(); })) {
+            // A retry that never answers must not leave a silent frozen player
+            setTimeout(() => {
+              if (video.isConnected && video.readyState < 2 && !video.error) {
+                theaterFallbackOrOverlay(video, 'This site only lets its own pages play the file — use ↗ New Tab');
+              }
+            }, 10000);
+            return;
+          }
         }
         theaterFallbackOrOverlay(video, 'Media failed to load (blocked or expired) — use ↗ New Tab');
       });
@@ -3754,6 +3790,39 @@
       if (!emb) { const xi = extractXPostInfo(ou); if (xi) emb = { src: 'https://platform.twitter.com/embed/Tweet.html?dnt=true&theme=dark&id=' + xi.statusId, label: 'X' }; }
       return emb;
     }
+    function tryNextXVariant(video) {
+      const ou = theaterState && theaterState.originalUrl;
+      if (!ou || !extractXPostInfo(ou)) return false;
+      const link = getStorageLinks().find(l => l.url === ou);
+      if (!link) return false;
+      video.__asuTriedSrc = video.__asuTriedSrc || new Set([String(video.currentSrc || video.src)]);
+      const resume = () => {
+        video.addEventListener('loadeddata', () => {
+          const ov = video.parentElement && video.parentElement.querySelector('.th-play-overlay');
+          if (ov) ov.remove();
+          video.__asuAutoplayRejected = false; video.__asuPlayPending = false;
+          if (!video.__asuUserPaused) { try { video.play().catch(() => {}); } catch (e) {} }
+        }, { once: true });
+      };
+      const next = (link.xVariants || []).find(u => !video.__asuTriedSrc.has(u));
+      if (next) {
+        video.__asuTriedSrc.add(next); resume();
+        video.src = next; video.load();
+        return true;
+      }
+      if (!video.__asuXRefreshed) {                    // old record or stale URLs: ask the API again
+        video.__asuXRefreshed = true;
+        const copy = Object.assign({}, link);
+        resolveXPostMedia(copy).then(() => {
+          if (!video.isConnected) return;
+          const fresh = [copy.directVideoUrl].concat(copy.xVariants || []).find(u => u && !video.__asuTriedSrc.has(u));
+          if (fresh) { video.__asuTriedSrc.add(fresh); resume(); video.src = fresh; video.load(); }
+          else theaterFallbackOrOverlay(video, 'X refused this video — use ↗ New Tab');
+        });
+        return true;
+      }
+      return false;
+    }
     /* Run `start` (which must create a media request) while the page sends its
        origin as referrer, then return to the default no-referrer. */
     function withReferrerForMedia(start) {
@@ -3784,9 +3853,15 @@
     function showTheaterPlayOverlay(video, msg) {
       if (!video || !video.isConnected) return;
       const layer = video.parentElement;
-      if (!layer || layer.querySelector('.th-play-overlay')) return;
+      if (!layer) return;
+      const existing = layer.querySelector('.th-play-overlay');
+      if (existing) {
+        if (!msg || existing.dataset.msg) return;
+        existing.remove();                 // a plain ▶ (autoplay refused) gives way to an explanation
+      }
       const ov = document.createElement('div');
       ov.className = 'th-play-overlay';
+      if (msg) ov.dataset.msg = '1';
       ov.style.cssText = 'position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;cursor:pointer;background:rgba(0,0,0,.35);z-index:5;';
       ov.innerHTML = '<div style="width:84px;height:84px;border-radius:9999px;background:rgba(15,23,42,.85);border:2px solid rgba(255,255,255,.65);display:flex;align-items:center;justify-content:center;box-shadow:0 10px 40px rgba(0,0,0,.6);"><svg width="34" height="34" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></div>' +
         (msg ? '<div style="font:600 12px ui-monospace,monospace;color:#fca5a5;background:rgba(15,23,42,.85);padding:6px 12px;border-radius:10px;border:1px solid rgba(248,113,113,.35);max-width:80%;text-align:center;">' + msg + '</div>' : '');
