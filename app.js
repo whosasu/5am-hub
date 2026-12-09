@@ -2016,6 +2016,8 @@
           m = u.pathname.match(/^\/(?:video|videos|embed)\/(\d+)/i);
           if (m) return { src: 'https://' + u.hostname + '/embed/' + m[1], label: 'Rule34Video' };
         }
+        // EPORNER: /video-<id>/<slug>/ (also /hd-porn/<id>/ and /embed/<id>/) → /embed/<id>/
+        { const epId = epornerVideoId(url); if (epId) return { src: 'https://www.eporner.com/embed/' + epId + '/', label: 'Eporner' }; }
         // Pornhub: viewkey param or /view/<key>
         if (/(^|\.)pornhub\.(com|org|net)$/i.test(h)) {
           const vk = u.searchParams.get('viewkey');
@@ -2358,6 +2360,28 @@
         return 'https://' + u.hostname + '/contents/videos_screenshots/' + (Math.floor(id / 1000) * 1000) + '/' + id + '/preview.jpg';
       } catch (e) { return ''; }
     }
+    function epornerVideoId(url) {
+      try {
+        const u = new URL(url);
+        if (!/(^|\.)eporner\.com$/i.test(u.hostname)) return '';
+        const m = u.pathname.match(/^\/(?:video-|hd-porn\/|embed\/)([A-Za-z0-9]{6,})/);
+        return m ? m[1] : '';
+      } catch (e) { return ''; }
+    }
+    // EPORNER publishes a public JSON API with each video's poster (default_thumb)
+    async function epornerThumb(url) {
+      const id = epornerVideoId(url);
+      if (!id) return '';
+      const api = 'https://www.eporner.com/api/v2/video/id/?id=' + encodeURIComponent(id) + '&thumbsize=big&format=json';
+      let txt = '';
+      try { const r = await fetch(api); if (r.ok) txt = await r.text(); } catch (e) {}
+      if (!txt) { try { txt = await proxyText(api) || ''; } catch (e) {} }   // no CORS → public relay
+      try {
+        const j = JSON.parse(txt.slice(txt.indexOf('{')));
+        const src = j && j.default_thumb && j.default_thumb.src;
+        return src && /^https?:/i.test(src) ? src : '';
+      } catch (e) { return ''; }
+    }
     function rule34xyzThumb(url) {
       try {
         const u = new URL(url);
@@ -2403,8 +2427,11 @@
     async function resolveGenericPreview(job) {
       let ogImage = null;
 
+      // EPORNER: poster straight from its public API (no page scrape)
+      if (epornerVideoId(job.url)) ogImage = await epornerThumb(job.url) || null;
+
       // Fast path: oEmbed hosts answer with CORS-enabled JSON — no proxy, no bot walls
-      const oEmbed = await fetchOEmbedInfo(job.url);
+      const oEmbed = ogImage ? null : await fetchOEmbedInfo(job.url);
       if (oEmbed && oEmbed.thumbnailUrl) ogImage = oEmbed.thumbnailUrl;
 
       if (!ogImage) {
