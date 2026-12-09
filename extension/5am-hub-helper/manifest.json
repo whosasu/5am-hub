@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "5am Hub Helper",
+  "version": "1.0.0",
+  "description": "Lets the 5am Hub Theater play videos from sites that only serve their files to their own pages (futapo2.com). Only touches requests the Hub makes to those sites.",
+  "permissions": ["declarativeNetRequest", "cookies"],
+  "host_permissions": ["https://futapo2.com/*", "https://*.futapo2.com/*", "https://whosasu.github.io/*"],
+  "background": { "service_worker": "background.js" },
+  "declarative_net_request": {
+    "rule_resources": [{ "id": "hub_rules", "enabled": true, "path": "rules.json" }]
+  }
+}

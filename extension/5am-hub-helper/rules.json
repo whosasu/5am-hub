@@ -1,0 +1,17 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        { "header": "Referer", "operation": "set", "value": "https://futapo2.com/" }
+      ]
+    },
+    "condition": {
+      "requestDomains": ["futapo2.com"],
+      "initiatorDomains": ["whosasu.github.io", "localhost", "127.0.0.1"],
+      "resourceTypes": ["media", "xmlhttprequest", "image", "sub_frame", "other"]
+    }
+  }
+]

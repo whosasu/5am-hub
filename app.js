@@ -3656,7 +3656,7 @@
           }
         }
         theaterFallbackOrOverlay(video, /^https?:/i.test(String(src || ''))
-          ? 'This site only plays its videos on its own pages — use ↗ New Tab, or download the file and drop it into Storage to play it here'
+          ? 'This site only plays its videos on its own pages — install the 5am Hub Helper extension (extension/5am-hub-helper.zip), open the site once in a tab, then click ▶ to retry. Or use ↗ New Tab'
           : 'Media failed to load (blocked or expired) — use ↗ New Tab');
       });
 
