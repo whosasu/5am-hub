@@ -6698,7 +6698,22 @@
        and dragging down. With nothing selected, arrivals go to the top as
        always. Works in every sort mode (images freeze the visible order into
        the custom list, exactly like a drag-reorder does). */
+    // HOVER beats selection: Ctrl+V while the mouse is over a card puts the
+    // pasted image / video / link right IN FRONT of that card. The card is
+    // captured the moment the paste fires (dialogs may cover it later).
+    let pasteHoverCard = null;
+    let lastPointerXY = null;
+    document.addEventListener('mousemove', (e) => { lastPointerXY = [e.clientX, e.clientY]; }, { passive: true });
+    function captureHoveredStorageCard() {
+      try {
+        if (!lastPointerXY) return null;
+        const el = document.elementFromPoint(lastPointerXY[0], lastPointerXY[1]);
+        return el ? el.closest('#imagesGalleryContainer [id^="imgCard_"], #storageVideosContainer [id^="imgCard_"], #storageLinksGrid [id^="linkCard_"]') : null;
+      } catch (e) { return null; }
+    }
     function pasteAnchorId(type) {
+      const prefix = (type === 'image') ? 'imgCard_' : 'linkCard_';
+      if (pasteHoverCard && pasteHoverCard.id.startsWith(prefix)) return pasteHoverCard.id.slice(prefix.length);
       try {
         if (typeof selectedItemKeys === 'undefined' || selectedItemKeys.size === 0) return null;
         const sel = (type === 'image')
@@ -7057,6 +7072,10 @@
     // auto-imports every detected URL.
     window.addEventListener('paste', async (e) => {
       if (coverArmed) return;   // cover paste flow owns this event — never import covers into Storage
+      pasteHoverCard = captureHoveredStorageCard();
+      try { await handleStoragePaste(e); } finally { pasteHoverCard = null; }
+    });
+    async function handleStoragePaste(e) {
       const items = (e.clipboardData || window.clipboardData)?.items;
       const imageFiles = [];
       if (items) {
@@ -7083,7 +7102,7 @@
       if (detected.length === 0) return;
       e.preventDefault();
       await importLinksFromText(text, 'pasted text');
-    });
+    }
 
     // Deep directory scanner for dropped entries (Drag and drop folders directly from OS)
     async function readDirectoryEntry(dirEntry) {
