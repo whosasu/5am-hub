@@ -994,7 +994,7 @@
         const node = document.getElementById(id);
         if (node && target && !target.contains(node)) target.appendChild(node);
       });
-      moveGroup(['storageBackBtn', 'folderShuffleBtn', 'storageLockBtn', 'selectModeBtn', 'batchDeleteBtn'], primary);
+      moveGroup(['storageBackBtn', 'folderShuffleBtn', 'storageLockBtn', 'selectModeBtn', 'batchGroupBtn', 'batchDeleteBtn'], primary);
       moveGroup(['storageCreateFolderBtn', 'storageCreateLinkBtn', 'storageUploadBtn'], actions);
       moveGroup(['storageSortSelect', 'search-images'], tools);
       const oldActionsRow = document.getElementById('storageActionsRow');
@@ -2632,6 +2632,8 @@
 
       if (countEl) countEl.textContent = String(selectedItemKeys.size);
       if (delBtn) delBtn.classList.toggle('hidden', !isSelectModeActive);
+      const groupBtn = document.getElementById('batchGroupBtn');
+      if (groupBtn) groupBtn.classList.toggle('hidden', !isSelectModeActive);
       if (selLabel) selLabel.textContent = isSelectModeActive ? 'Exit Select' : 'Select';
       if (selBtn) {
         selBtn.classList.toggle('bg-violet-500/25', isSelectModeActive);
@@ -2641,6 +2643,76 @@
         selBtn.classList.toggle('border-white/10', !isSelectModeActive);
         selBtn.classList.toggle('text-slate-300', !isSelectModeActive);
       }
+    }
+
+    /* GROUP: pull every selected card together. The group takes the spot of
+       the first (topmost) selected card of its kind; the rest follow right
+       behind it, in their current on-screen order. Links, images and videos
+       each group within their own section. Selection stays so it's visible. */
+    function groupIdsAtFirst(orderIds, selectedVisibleIds) {
+      if (selectedVisibleIds.length < 2) return null;
+      const sel = new Set(selectedVisibleIds);
+      const out = [];
+      for (const id of orderIds) {
+        if (!sel.has(id)) out.push(id);
+        else if (id === selectedVisibleIds[0]) out.push(...selectedVisibleIds);
+      }
+      return out;
+    }
+
+    async function groupSelectedItems() {
+      const isSel = (type, id) => selectedItemKeys.has(type + ':' + id);
+      let grouped = 0;
+
+      // Links (array order = card order)
+      const links = getStorageLinks();
+      const prevLinks = [...links];
+      const linkView = [...document.querySelectorAll('#storageLinksGrid [id^="linkCard_"]')].map(c => c.id.slice('linkCard_'.length));
+      const selLinks = linkView.filter(id => isSel('link', id));
+      const newLinkIds = groupIdsAtFirst(links.map(l => l.id), selLinks);
+      if (newLinkIds) {
+        const byId = new Map(links.map(l => [l.id, l]));
+        saveStorageLinks(newLinkIds.map(id => byId.get(id)));
+        grouped += selLinks.length;
+      }
+
+      // Images and videos share one custom order; freeze the visible order first (like a drag does)
+      const prevOrder = [...getCustomImageOrder()];
+      const prevSort = currentImageSort;
+      const viewIds = visibleStorageMediaIds();
+      let order = viewIds.concat(prevOrder.filter(id => !viewIds.includes(id)));
+      let mediaChanged = false;
+      for (const cid of ['imagesGalleryContainer', 'storageVideosContainer']) {
+        const selMedia = storageMediaCardIds(cid).filter(id => isSel('image', id));
+        const next = groupIdsAtFirst(order, selMedia);
+        if (next) { order = next; mediaChanged = true; grouped += selMedia.length; }
+      }
+      if (mediaChanged) {
+        saveCustomImageOrder(order);
+        currentImageSort = 'custom';
+        try { localStorage.setItem(STORAGE_SORT_KEY, 'custom'); } catch (e) {}
+        const ss = document.getElementById('storageSortSelect');
+        if (ss) ss.value = 'custom';
+      }
+
+      if (!grouped) { showToast('Select at least 2 links, images or videos to group'); return; }
+      await loadStorageView();
+      pushUndo({
+        type: 'GROUP_SELECTED',
+        description: 'Grouped ' + grouped + ' selected items',
+        undo: async () => {
+          if (newLinkIds) saveStorageLinks(prevLinks);
+          if (mediaChanged) {
+            saveCustomImageOrder(prevOrder);
+            currentImageSort = prevSort;
+            try { localStorage.setItem(STORAGE_SORT_KEY, prevSort); } catch (e) {}
+            const ss = document.getElementById('storageSortSelect');
+            if (ss) ss.value = prevSort;
+          }
+          await loadStorageView();
+        }
+      });
+      showToast('Grouped ' + grouped + ' items (Ctrl+Z to Undo)');
     }
 
     function toggleSelectMode() {
@@ -6698,7 +6770,22 @@
        and dragging down. With nothing selected, arrivals go to the top as
        always. Works in every sort mode (images freeze the visible order into
        the custom list, exactly like a drag-reorder does). */
+    // HOVER beats selection: Ctrl+V while the mouse is over a card puts the
+    // pasted image / video / link right IN FRONT of that card. The card is
+    // captured the moment the paste fires (dialogs may cover it later).
+    let pasteHoverCard = null;
+    let lastPointerXY = null;
+    document.addEventListener('mousemove', (e) => { lastPointerXY = [e.clientX, e.clientY]; }, { passive: true });
+    function captureHoveredStorageCard() {
+      try {
+        if (!lastPointerXY) return null;
+        const el = document.elementFromPoint(lastPointerXY[0], lastPointerXY[1]);
+        return el ? el.closest('#imagesGalleryContainer [id^="imgCard_"], #storageVideosContainer [id^="imgCard_"], #storageLinksGrid [id^="linkCard_"]') : null;
+      } catch (e) { return null; }
+    }
     function pasteAnchorId(type) {
+      const prefix = (type === 'image') ? 'imgCard_' : 'linkCard_';
+      if (pasteHoverCard && pasteHoverCard.id.startsWith(prefix)) return pasteHoverCard.id.slice(prefix.length);
       try {
         if (typeof selectedItemKeys === 'undefined' || selectedItemKeys.size === 0) return null;
         const sel = (type === 'image')
@@ -7057,6 +7144,10 @@
     // auto-imports every detected URL.
     window.addEventListener('paste', async (e) => {
       if (coverArmed) return;   // cover paste flow owns this event — never import covers into Storage
+      pasteHoverCard = captureHoveredStorageCard();
+      try { await handleStoragePaste(e); } finally { pasteHoverCard = null; }
+    });
+    async function handleStoragePaste(e) {
       const items = (e.clipboardData || window.clipboardData)?.items;
       const imageFiles = [];
       if (items) {
@@ -7083,7 +7174,7 @@
       if (detected.length === 0) return;
       e.preventDefault();
       await importLinksFromText(text, 'pasted text');
-    });
+    }
 
     // Deep directory scanner for dropped entries (Drag and drop folders directly from OS)
     async function readDirectoryEntry(dirEntry) {
