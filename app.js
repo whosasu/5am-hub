@@ -6770,17 +6770,18 @@
        and dragging down. With nothing selected, arrivals go to the top as
        always. Works in every sort mode (images freeze the visible order into
        the custom list, exactly like a drag-reorder does). */
-    // HOVER beats selection: Ctrl+V while the mouse is over a card puts the
-    // pasted image / video / link right IN FRONT of that card. The card is
+    // HOVER beats selection: Ctrl+V while the mouse is over an image card on the
+    // Storage front page puts the pasted image right IN FRONT of that card. The card is
     // captured the moment the paste fires (dialogs may cover it later).
     let pasteHoverCard = null;
     let lastPointerXY = null;
     document.addEventListener('mousemove', (e) => { lastPointerXY = [e.clientX, e.clientY]; }, { passive: true });
     function captureHoveredStorageCard() {
       try {
-        if (!lastPointerXY) return null;
+        // Only on the Storage front page (root), and only for Images: not inside folders, not videos/links
+        if (!lastPointerXY || currentFolderId) return null;
         const el = document.elementFromPoint(lastPointerXY[0], lastPointerXY[1]);
-        return el ? el.closest('#imagesGalleryContainer [id^="imgCard_"], #storageVideosContainer [id^="imgCard_"], #storageLinksGrid [id^="linkCard_"]') : null;
+        return el ? el.closest('#imagesGalleryContainer [id^="imgCard_"]') : null;
       } catch (e) { return null; }
     }
     function pasteAnchorId(type) {
