@@ -1615,7 +1615,7 @@
     /* ========================================================== */
 
     const DB_NAME = 'DomainAsuDB';
-    const DB_VERSION = 3; // v3 adds the 'covers' store (custom box art) — images/audio untouched
+    const DB_VERSION = 4; // v3 adds 'covers' (custom box art); v4 adds 'thumbs' (small Storage grid previews)
     const STORE_NAME = 'images';
     const STORAGE_FOLDERS_KEY = 'domain_asu_storage_folders';
     const STORAGE_LINKS_KEY = 'domain_asu_storage_links';
@@ -2410,9 +2410,15 @@
           if (!db.objectStoreNames.contains('covers')) {
             db.createObjectStore('covers', { keyPath: 'id' }); // custom box cover art
           }
+          if (!db.objectStoreNames.contains('thumbs')) {
+            db.createObjectStore('thumbs', { keyPath: 'id' }); // Storage grid thumbnails (rebuildable cache)
+          }
         };
         req.onsuccess = (e) => {
-          dbInstance = e.target.result;
+          const db = e.target.result;
+          // Another tab upgrading the database must not be blocked by this connection
+          db.onversionchange = () => { try { db.close(); } catch (err) {} };
+          dbInstance = db;
           resolve(dbInstance);
         };
         req.onerror = (e) => reject(e);
@@ -2566,9 +2572,21 @@
       });
     }
 
+    /* Keep the in-memory record list in step with a write instead of throwing it
+       away: re-reading every record (each image a multi-MB string) after every
+       paste/save was the main source of Storage stutter and out-of-memory crashes. */
+    function patchImageRecordsCache(id, rec) {
+      if (imageRecordsCachePromise || !imageRecordsCache) { invalidateImageRecordsCache(); return; }
+      imageRecordsCacheVersion++;
+      if (!id || String(id).startsWith('__system_')) return;
+      const i = imageRecordsCache.findIndex(r => r && r.id === id);
+      if (rec) { if (i >= 0) imageRecordsCache[i] = rec; else imageRecordsCache.push(rec); }
+      else if (i >= 0) imageRecordsCache.splice(i, 1);
+    }
+
     function saveImageDB(imageObj, noStamp) {
-      invalidateImageRecordsCache();
       if (imageObj && !noStamp) imageObj = Object.assign({}, imageObj, { updated: Date.now() });
+      patchImageRecordsCache(imageObj && imageObj.id, imageObj);
       return new Promise((resolve) => {
         if (!dbInstance) return resolve(false);
         const tx = dbInstance.transaction(STORE_NAME, 'readwrite');
@@ -2580,8 +2598,9 @@
     }
 
     function deleteImageDB(id) {
-      invalidateImageRecordsCache();
+      patchImageRecordsCache(id, null);
       releaseVideoUrl(id);
+      forgetStorageThumb(id);
       return new Promise((resolve) => {
         if (!dbInstance) return resolve(false);
         const tx = dbInstance.transaction(STORE_NAME, 'readwrite');
@@ -2590,6 +2609,127 @@
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => resolve(false);
       });
+    }
+
+    /* ── STORAGE THUMBNAILS ──────────────────────────────────────────────
+       The grid used to inline every full-size image (as a data: URL) into one
+       giant HTML string and decode them all at once. Now each card loads only
+       when it comes near the screen, and shows a small WebP preview that is
+       made once and kept in the 'thumbs' store (opening the image still shows
+       the full original). GIF / WebP keep their animation: they get a Blob
+       URL of the original instead of a still preview. */
+    var storageThumbUrls = new Map();          // id -> { key, url }
+    var storageThumbQueue = [];
+    var storageThumbActive = 0;
+    var STORAGE_THUMB_WIDTH = 480;
+
+    function storageThumbKey(rec) {
+      const d = rec && rec.dataUrl || '';
+      return d.length + ':' + d.slice(-24);
+    }
+    function storageThumbIsAnimated(rec) {
+      const d = rec && rec.dataUrl || '';
+      return /^data:image\/(gif|webp|apng)/i.test(d) || /gif|webp|apng/i.test(rec && rec.mime || '');
+    }
+    function cachedStorageThumbUrl(rec) {
+      const hit = rec && storageThumbUrls.get(rec.id);
+      return hit && hit.key === storageThumbKey(rec) ? hit.url : '';
+    }
+    function rememberStorageThumb(id, key, blob) {
+      const old = storageThumbUrls.get(id);
+      if (old) { try { URL.revokeObjectURL(old.url); } catch (e) {} }
+      const url = URL.createObjectURL(blob);
+      storageThumbUrls.set(id, { key, url });
+      return url;
+    }
+    function forgetStorageThumb(id) {
+      const old = storageThumbUrls.get(id);
+      if (old) { try { URL.revokeObjectURL(old.url); } catch (e) {} storageThumbUrls.delete(id); }
+      try {
+        if (dbInstance && dbInstance.objectStoreNames.contains('thumbs')) {
+          dbInstance.transaction('thumbs', 'readwrite').objectStore('thumbs').delete(id);
+        }
+      } catch (e) {}
+    }
+    function thumbsStoreGet(id) {
+      return new Promise(res => {
+        try {
+          if (!dbInstance || !dbInstance.objectStoreNames.contains('thumbs')) return res(null);
+          const rq = dbInstance.transaction('thumbs', 'readonly').objectStore('thumbs').get(id);
+          rq.onsuccess = () => res(rq.result || null);
+          rq.onerror = () => res(null);
+        } catch (e) { res(null); }
+      });
+    }
+    function thumbsStorePut(id, key, blob) {
+      try {
+        if (dbInstance && dbInstance.objectStoreNames.contains('thumbs')) {
+          dbInstance.transaction('thumbs', 'readwrite').objectStore('thumbs').put({ id, key, blob });
+        }
+      } catch (e) {}
+    }
+    async function makeStorageThumbBlob(rec) {
+      const src = await (await fetch(rec.dataUrl)).blob();
+      if (storageThumbIsAnimated(rec) || !window.createImageBitmap) return { blob: src, keep: false };
+      let bmp;
+      try { bmp = await createImageBitmap(src); } catch (e) { return { blob: src, keep: false }; }
+      if (bmp.width <= STORAGE_THUMB_WIDTH) { bmp.close && bmp.close(); return { blob: src, keep: false }; }
+      const w = STORAGE_THUMB_WIDTH, h = Math.max(1, Math.round(bmp.height * w / bmp.width));
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(bmp, 0, 0, w, h);
+      bmp.close && bmp.close();
+      const out = await new Promise(r => canvas.toBlob(r, 'image/webp', 0.82));
+      canvas.width = canvas.height = 0;
+      return out ? { blob: out, keep: true } : { blob: src, keep: false };
+    }
+    async function resolveStorageThumbUrl(rec) {
+      const key = storageThumbKey(rec);
+      const cached = cachedStorageThumbUrl(rec);
+      if (cached) return cached;
+      const stored = await thumbsStoreGet(rec.id);
+      if (stored && stored.key === key && stored.blob) return rememberStorageThumb(rec.id, key, stored.blob);
+      const made = await makeStorageThumbBlob(rec);
+      if (made.keep) thumbsStorePut(rec.id, key, made.blob);
+      return rememberStorageThumb(rec.id, key, made.blob);
+    }
+    function pumpStorageThumbs() {
+      while (storageThumbActive < 3 && storageThumbQueue.length) {
+        const job = storageThumbQueue.shift();
+        if (!job.img.isConnected) continue;
+        storageThumbActive++;
+        resolveStorageThumbUrl(job.rec)
+          .then(url => { if (job.img.isConnected && url) job.img.src = url; })
+          .catch(() => { if (job.img.isConnected && job.rec.dataUrl) job.img.src = job.rec.dataUrl; })
+          .finally(() => { storageThumbActive--; pumpStorageThumbs(); });
+      }
+    }
+    var storageThumbObserver = null;
+    var storageThumbRecords = new Map();       // id -> record for the cards currently on screen
+    function observeStorageThumbs(container, records) {
+      if (!container) return;
+      records.forEach(r => storageThumbRecords.set(r.id, r));
+      const imgs = container.querySelectorAll('img[data-thumb-id]:not([src])');
+      if (!window.IntersectionObserver) {
+        imgs.forEach(img => { const r = storageThumbRecords.get(img.dataset.thumbId); if (r) { storageThumbQueue.push({ img, rec: r }); } });
+        pumpStorageThumbs();
+        return;
+      }
+      if (!storageThumbObserver) {
+        storageThumbObserver = new IntersectionObserver((entries) => {
+          entries.forEach(en => {
+            if (!en.isIntersecting) return;
+            const img = en.target;
+            storageThumbObserver.unobserve(img);
+            const r = storageThumbRecords.get(img.dataset.thumbId);
+            if (r && !img.getAttribute('src')) storageThumbQueue.push({ img, rec: r });
+          });
+          pumpStorageThumbs();
+        }, { rootMargin: '900px 0px' });
+      }
+      imgs.forEach(img => storageThumbObserver.observe(img));
     }
 
     async function loadStorageView() {
@@ -5687,10 +5827,10 @@
       } else if (currentImageSort === 'name') {
         filtered.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
       } else if (currentImageSort === 'custom') {
-        const customOrder = getCustomImageOrder();
+        const customRank = new Map(getCustomImageOrder().map((id, i) => [id, i]));
         filtered.sort((a, b) => {
-          const idxA = customOrder.indexOf(a.id);
-          const idxB = customOrder.indexOf(b.id);
+          const idxA = customRank.has(a.id) ? customRank.get(a.id) : -1;
+          const idxB = customRank.has(b.id) ? customRank.get(b.id) : -1;
           const rankA = idxA === -1 ? 999999 : idxA;
           const rankB = idxB === -1 ? 999999 : idxB;
           return rankA - rankB;
@@ -5721,6 +5861,9 @@
       emptyState.classList.add('hidden');
       videosWrapper.classList.toggle('hidden', visibleVideos.length === 0);
       const videoRecordsById = new Map(visibleVideos.map(img => [img.id, img]));
+      if (storageThumbObserver) storageThumbObserver.disconnect();
+      storageThumbQueue.length = 0;
+      storageThumbRecords = new Map();
       const renderMediaCard = (img) => {
         const isSelected = selectedItemKeys.has(`image:${img.id}`);
         const selectedClasses = isSelected ? 'ring-2 ring-sky-400 border-sky-400 scale-[0.97] shadow-lg shadow-sky-500/20' : 'border-white/10 hover:border-sky-500/50';
@@ -5750,8 +5893,8 @@
             ></video>
             <span class="absolute bottom-2 right-2 z-20 pointer-events-none flex items-center gap-1 px-2 py-0.5 rounded-lg bg-black/75 border border-white/15 text-[10px] font-mono font-bold text-white shadow-lg">\u25B6 VIDEO</span>` : `
             <img 
-              src="${img.dataUrl}" 
-              alt="" 
+              data-thumb-id="${img.id}" ${cachedStorageThumbUrl(img) ? `src="${cachedStorageThumbUrl(img)}"` : ''}
+              alt="" decoding="async" draggable="false" 
               class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 pointer-events-none" 
             />`}
           </div>
@@ -5759,6 +5902,7 @@
       };
       container.innerHTML = visibleImages.map(renderMediaCard).join('');
       videosContainer.innerHTML = visibleVideos.map(renderMediaCard).join('');
+      observeStorageThumbs(container, visibleImages);
 
       // Living wall: only near-viewport tiles get a Blob URL and decode their
       // FIRST FRAME as a STATIC thumbnail (R76). Off-screen clips have no src,
