@@ -1825,20 +1825,8 @@
       return /\.(mp4|webm|ogg|mov)\/?(\?.*)?$/i.test(url);
     }
 
-    const FRAMED_VIDEO_HOSTS_KEY = 'domain_asu_framed_video_hosts';
-    function framedVideoHosts() {
-      try { return JSON.parse(localStorage.getItem(FRAMED_VIDEO_HOSTS_KEY) || '[]'); } catch (e) { return []; }
-    }
-    function rememberFramedVideoHost(url) {
-      try {
-        const h = new URL(url).hostname.toLowerCase();
-        const list = framedVideoHosts();
-        if (!list.includes(h)) { list.push(h); localStorage.setItem(FRAMED_VIDEO_HOSTS_KEY, JSON.stringify(list)); }
-      } catch (e) {}
-    }
-    function needsFramedVideo(url) {
-      try { return framedVideoHosts().includes(new URL(url).hostname.toLowerCase()); } catch (e) { return false; }
-    }
+    // v1.0.14 remembered hosts to open framed; those sites refuse frames, so forget them
+    try { localStorage.removeItem('domain_asu_framed_video_hosts'); } catch (e) {}
 
     function isHlsUrl(url) {
       return /\.m3u8(\?.*)?$/i.test(url || '');
@@ -3668,7 +3656,7 @@
           }
         }
         theaterFallbackOrOverlay(video, /^https?:/i.test(String(src || ''))
-          ? 'Blocked by the site — open it once with ↗ New Tab (pass its check), then click ▶ here to retry'
+          ? 'This site only plays its videos on its own pages — use ↗ New Tab, or download the file and drop it into Storage to play it here'
           : 'Media failed to load (blocked or expired) — use ↗ New Tab');
       });
 
@@ -3803,14 +3791,6 @@
           const l = getStorageLinks().find(x => x.url === ou);
           if (l && l.siteEmbedUrl && /^https?:/i.test(l.siteEmbedUrl)) emb = { src: l.siteEmbedUrl, label: 'Video' };
         } catch (e) {}
-      }
-      // Direct file the site won't hand to our player (bot check / hotlink rule): open the
-      // file itself in a frame. The frame behaves like a tab, so the site's own check can
-      // run and pass there, and the browser's built-in player plays the file. The host is
-      // remembered so its next videos open framed straight away.
-      if (!emb && isDirectVideoUrl(ou) && /^https?:/i.test(ou)) {
-        rememberFramedVideoHost(ou);
-        emb = { src: ou, label: 'Video' };
       }
       // X/Twitter: the official tweet embed plays even when the raw twimg stream is refused
       if (!emb) { const xi = extractXPostInfo(ou); if (xi) emb = { src: 'https://platform.twitter.com/embed/Tweet.html?dnt=true&theme=dark&id=' + xi.statusId, label: 'X' }; }
@@ -4589,7 +4569,7 @@
         return null; // X post whose video hasn't resolved yet — not navigable
       }
       const urlRoute = playableMediaUrl(url);
-      if (urlRoute) return { kind: urlRoute.kind === 'video' && needsFramedVideo(url) ? 'iframe' : urlRoute.kind, src: urlRoute.src, title: l.title || 'Video' };
+      if (urlRoute) return { kind: urlRoute.kind, src: urlRoute.src, title: l.title || 'Video' };
       return null; // plain web links stay external-only
     }
 
@@ -5190,7 +5170,7 @@
 
       // Direct MP4/WebM → Theater Mode player
       if (isDirectVideoUrl(url)) {
-        openTheater(needsFramedVideo(url) ? 'iframe' : 'video', url, item.title || 'Video', url);
+        openTheater('video', url, item.title || 'Video', url);
         syncTheaterIndex(linkId);
         return;
       }
@@ -5457,8 +5437,12 @@
               muted 
               playsinline 
               preload="metadata"
-              onerror="if(!this.dataset.refRetry){this.dataset.refRetry='1';const v=this;withReferrerForMedia(()=>{v.src=v.getAttribute('src');v.load();});}"
+              onerror="if(!this.dataset.refRetry){this.dataset.refRetry='1';const v=this;withReferrerForMedia(()=>{v.src=v.getAttribute('src');v.load();});}else{this.style.display='none';this.nextElementSibling.classList.remove('hidden');}"
             ></video>
+            <div class="hidden absolute inset-0 flex flex-col items-center justify-center gap-1 p-2 bg-gradient-to-br from-slate-900 to-black pointer-events-none">
+              <span class="text-2xl text-slate-300">▶</span>
+              <span class="text-[9px] font-mono text-slate-400 truncate max-w-full">${hubEscape(domain)}</span>
+            </div>
             <span class="storage-badge absolute px-1 py-0.2 rounded-md bg-black/80 border border-white/10 text-[8px] font-mono text-violet-400 font-bold z-10 pointer-events-none">
               Video
             </span>
