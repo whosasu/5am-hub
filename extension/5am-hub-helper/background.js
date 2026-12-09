@@ -35,9 +35,22 @@ async function syncCookieRules() {
   });
 }
 
-chrome.runtime.onInstalled.addListener(syncCookieRules);
-chrome.runtime.onStartup.addListener(syncCookieRules);
+// Several triggers can fire at once (install, startup, a burst of cookie changes).
+// Run updates strictly one after another, and coalesce bursts into a single pass:
+// two overlapping updates otherwise both try to add rule 1000 ("not a unique ID").
+let running = Promise.resolve(), queued = false;
+function scheduleSync() {
+  if (queued) return;
+  queued = true;
+  running = running.then(async () => {
+    queued = false;
+    try { await syncCookieRules(); } catch (e) { console.warn('5am Hub Helper: rule sync failed', e); }
+  });
+}
+
+chrome.runtime.onInstalled.addListener(scheduleSync);
+chrome.runtime.onStartup.addListener(scheduleSync);
 chrome.cookies.onChanged.addListener(({ cookie }) => {
-  if (SITES.some(s => cookie.domain.replace(/^\./, '').endsWith(s))) syncCookieRules();
+  if (SITES.some(s => cookie.domain.replace(/^\./, '').endsWith(s))) scheduleSync();
 });
-syncCookieRules();
+scheduleSync();
