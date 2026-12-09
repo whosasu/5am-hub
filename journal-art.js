@@ -74,6 +74,28 @@
   viewport.setAttribute('aria-hidden', 'true');
   card.insertBefore(viewport, card.querySelector('h2'));
 
+  /* Instant first frame: a small still of the first clip (media/journal/posters/,
+     cropped like the player) shows right away while the clip itself downloads. */
+  let posterImg = null;
+  function posterFor(src) { return String(src).replace(/([^/]+)\.mp4$/i, 'posters/$1.jpg'); }
+  function showPoster(src) {
+    if (active) return;
+    if (!posterImg) {
+      posterImg = document.createElement('img');
+      posterImg.alt = ''; posterImg.decoding = 'async'; posterImg.fetchPriority = 'high';
+      posterImg.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:fill;z-index:0;pointer-events:none';
+      posterImg.onload = () => { if (!active && artwork) artwork.style.visibility = 'hidden'; };
+      posterImg.onerror = () => { if (posterImg) posterImg.style.display = 'none'; };
+      viewport.prepend(posterImg);
+    }
+    posterImg.style.display = '';
+    posterImg.src = posterFor(src);
+  }
+  function dropPoster() {
+    const p = posterImg; posterImg = null;
+    if (p) setTimeout(() => p.remove(), 400);
+  }
+
   function setMuted(v, m) { if (v.muted !== m) v.muted = m; }
   function showLayer(v, on) {
     v.style.opacity = on ? '1' : '0';
@@ -90,6 +112,7 @@
     v.__lastT = -1; v.__lastProgress = performance.now();
     if (old) { old.volume = 0; setMuted(old, true); old.pause(); showLayer(old, false); }
     if (artwork) artwork.style.visibility = 'hidden';
+    dropPoster();
     card.classList.add('journal-has-video');
     if (sources.length > 1) prepare(nextIndex());
   }
@@ -164,6 +187,7 @@
     v.dataset.loadToken = String(Number(v.dataset.loadToken || 0) + 1);
     v.__preparedAt = performance.now();
     v.loop = sources.length === 1;
+    if (!active) showPoster(sources[index]);
     v.src = sources[index];
     v.load();
   }
