@@ -6,7 +6,7 @@
    - Export defaults (hub-defaults.js)
    - Replay intro */
 (() => {
-  const HUB_VERSION = '1.0.7';   // bump on every update (shown at the bottom of Settings)
+  const HUB_VERSION = '1.0.8';   // bump on every update (shown at the bottom of Settings)
   const VOLUME_KEY = 'domain_asu_journal_volume', MOTION_KEY = 'domain_asu_sky_motion';
   const get = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } };
   const set = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };

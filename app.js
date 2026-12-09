@@ -557,6 +557,7 @@
       s.idx = idx;
       // First image of a card appears instantly (no crossfade from empty).
       const first = !s.shown; s.shown = true;
+      if (first) dropCardPoster(img.closest('.domain-card'));
       if (first) { img.style.transition = 'none'; requestAnimationFrame(() => requestAnimationFrame(() => { img.style.transition = ''; })); }
       s.arts.forEach((a, i) => a.classList.toggle('art-on', i === idx));
       setTimeout(() => { if (token === s.token) s.arts.forEach((a, i) => { if (i !== s.idx && a.getAttribute('src')) releaseArt(a); }); }, 1300);
@@ -585,10 +586,31 @@
     }
     // Warm the first art of every card during the intro so it's ready the
     // instant the portal opens (fetched/decoded, not yet playing).
+    /* Instant cover: a ~10 KB still of the card's first animation (assets/posters/)
+       shows from the very first paint, so a card is never black while its
+       1-2 MB animation downloads on the hosted site. Removed once that
+       animation is on screen. */
+    function showCardPoster(card, img) {
+      const src = img && img.dataset.src;
+      if (!src || !/^assets\/[^/]+\.webp$/.test(src)) return;
+      const p = document.createElement('img');
+      p.className = 'domain-art domain-art-poster art-on';
+      p.alt = ''; p.setAttribute('aria-hidden', 'true'); p.decoding = 'async';
+      p.fetchPriority = 'high';
+      p.style.transition = 'none';
+      p.onerror = () => p.remove();
+      p.src = src.replace('assets/', 'assets/posters/');
+      card.insertBefore(p, card.firstChild);
+    }
+    function dropCardPoster(card) {
+      const p = card && card.querySelector('.domain-art-poster');
+      if (p) setTimeout(() => p.remove(), 1300);   // after the first art's fade-in
+    }
     function preloadCardArt() {
       artCards().forEach(card => {
         const s = artState(card), img = s.arts[s.idx];
         if (!img) return;
+        showCardPoster(card, img);
         if (artCanFetch) artBlob(img.dataset.src); else { const pre = new Image(); pre.src = img.dataset.src; }
       });
     }
