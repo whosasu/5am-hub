@@ -1825,20 +1825,6 @@
       return /\.(mp4|webm|ogg|mov)\/?(\?.*)?$/i.test(url);
     }
 
-    /* Hosts that only serve their files to their own pages (Referer check) go
-       through the hub's media relay (Supabase Edge Function "media-relay"), which
-       fetches with the host's own Referer and passes Range requests through.
-       The relay accepts ONLY the hosts listed in its own allowlist too. */
-    const MEDIA_RELAY = 'https://jykjcrvefcjohhisgjuo.supabase.co/functions/v1/media-relay?url=';
-    const MEDIA_RELAY_HOSTS = ['futapo2.com'];
-    function relayedMediaUrl(url) {
-      try {
-        const h = new URL(url).hostname.toLowerCase();
-        if (MEDIA_RELAY_HOSTS.some(x => h === x || h.endsWith('.' + x))) return MEDIA_RELAY + encodeURIComponent(url);
-      } catch (e) {}
-      return url;
-    }
-
     function isHlsUrl(url) {
       return /\.m3u8(\?.*)?$/i.test(url || '');
     }
@@ -3646,7 +3632,7 @@
         // is what this page sends by default. Retry a direct remote file once with the
         // page's origin as referrer before giving up.
         const rawSrc = String(src || '');
-        if (!video.__asuRefRetry && /^https?:/i.test(rawSrc) && !/twimg\.com|fxtwitter|fixupx|vxtwitter|\/functions\/v1\/media-relay/i.test(rawSrc)) {
+        if (!video.__asuRefRetry && /^https?:/i.test(rawSrc) && !/twimg\.com|fxtwitter|fixupx|vxtwitter/i.test(rawSrc)) {
           video.__asuRefRetry = true;
           // The failed first load rejected the autoplay attempt: start again once data arrives
           video.addEventListener('loadeddata', () => {
@@ -3665,7 +3651,9 @@
             return;
           }
         }
-        theaterFallbackOrOverlay(video, 'Media failed to load (blocked or expired) — use ↗ New Tab');
+        theaterFallbackOrOverlay(video, /^https?:/i.test(String(src || ''))
+          ? 'Blocked by the site — open it once with ↗ New Tab (pass its check), then click ▶ here to retry'
+          : 'Media failed to load (blocked or expired) — use ↗ New Tab');
       });
 
       // Start only after the new layer is attached. Every retry checks the
@@ -3884,6 +3872,14 @@
         video.__asuUserPaused = false;
         video.__asuAutoplayRejected = false;
         video.__asuPlayRequested = true;
+        if (video.error || video.readyState === 0) {
+          // Failed load: fetch it again (e.g. after passing the site's check in a New Tab)
+          const again = video.getAttribute('src') || video.src;
+          video.addEventListener('loadeddata', () => { try { video.play().catch(() => {}); } catch (err) {} }, { once: true });
+          try { video.src = again; video.load(); } catch (err) {}
+          try { ov.remove(); } catch (err) {}
+          return;
+        }
         try {
           const p = video.play();
           if (p && p.catch) p.catch(() => { video.__asuAutoplayRejected = true; showTheaterPlayOverlay(video, msg); });
@@ -4568,7 +4564,7 @@
         const xRoute = trustedStoredMediaRoute(l); if (xRoute) return { kind: xRoute.kind, src: xRoute.src, title: l.title || 'X video' };
         return null; // X post whose video hasn't resolved yet — not navigable
       }
-      const urlRoute = playableMediaUrl(url); if (urlRoute) return { kind: urlRoute.kind, src: urlRoute.kind === 'video' ? relayedMediaUrl(urlRoute.src) : urlRoute.src, title: l.title || 'Video' };
+      const urlRoute = playableMediaUrl(url); if (urlRoute) return { kind: urlRoute.kind, src: urlRoute.src, title: l.title || 'Video' };
       return null; // plain web links stay external-only
     }
 
@@ -5169,7 +5165,7 @@
 
       // Direct MP4/WebM → Theater Mode player
       if (isDirectVideoUrl(url)) {
-        openTheater('video', relayedMediaUrl(url), item.title || 'Video', url);
+        openTheater('video', url, item.title || 'Video', url);
         syncTheaterIndex(linkId);
         return;
       }
@@ -5431,7 +5427,7 @@
         } else if (isDirectVid) {
           previewContent = `
             <video
-              src="${relayedMediaUrl(item.url)}#t=0.5"
+              src="${item.url}#t=0.5"
               class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 pointer-events-none" 
               muted 
               playsinline 
