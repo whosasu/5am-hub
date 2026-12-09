@@ -590,6 +590,12 @@ html body #mainContentWrap,html body #view-home,html body #wiiCoverStage{backgro
             <span id="selectModeBtnLabel">Select</span>
           </button>
 
+          <!-- GROUP: pulls the selected cards together behind the first one (Select Mode only) -->
+          <button id="batchGroupBtn" onclick="groupSelectedItems()" class="hidden flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-500/15 border border-violet-400/40 text-violet-200 hover:bg-violet-500/30 hover:text-white text-xs font-mono font-bold transition-colors" title="Group the selected items together at the first selected item's spot">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h7v7H4zM13 6h7v7h-7zM4 15h16v3H4z"></path></svg>
+            Group
+          </button>
+
           <!-- TASK 1: Batch delete — appears next to Select while Select Mode is ON -->
           <button id="batchDeleteBtn" onclick="deleteSelectedItems()" class="hidden flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 hover:bg-rose-500/30 hover:text-white text-xs font-mono font-bold transition-colors" title="Delete all selected items at once">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
