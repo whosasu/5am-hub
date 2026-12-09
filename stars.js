@@ -176,7 +176,8 @@ void main(){
   let raf = 0, last = 0, lastPaint = 0;
   function frame(now) {
     raf = 0;
-    if (document.hidden || introBlocking()) return;
+    // Theater / video lightbox open: the sky is covered, give the video the GPU and CPU
+    if (document.hidden || introBlocking() || window.__asuHeavyPaused) return;
     const dt = Math.min(.1, (now - (last || now)) / 1000); last = now;
     const moving = motionOn();
     if (moving) clock += dt;
@@ -188,7 +189,7 @@ void main(){
     if (now - lastPaint >= minGap) { lastPaint = now; draw(clock, par.x, par.y); }
     if (moving || settling) raf = requestAnimationFrame(frame);
   }
-  function wake() { if (!raf && !document.hidden && !introBlocking()) { last = 0; raf = requestAnimationFrame(frame); } }
+  function wake() { if (!raf && !document.hidden && !introBlocking() && !window.__asuHeavyPaused) { last = 0; raf = requestAnimationFrame(frame); } }
 
   window.addEventListener('pointermove', e => {
     if (e.pointerType === 'touch' || reduceMQ.matches) return;

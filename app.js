@@ -487,6 +487,7 @@
       heavyLoopPauseReasons.add(reason || 'default');
       if (heavyLoopsPaused) return;
       heavyLoopsPaused = true;
+      window.__asuHeavyPaused = true;          // stars.js stops the WebGL sky too
       if (animationFrameId) { cancelAnimationFrame(animationFrameId); animationFrameId = null; }
       pauseArtCycling();
     }
@@ -494,6 +495,8 @@
       heavyLoopPauseReasons.delete(reason || 'default');
       if (heavyLoopPauseReasons.size > 0 || !heavyLoopsPaused) return;
       heavyLoopsPaused = false;
+      window.__asuHeavyPaused = false;
+      try { window.AsuSky && window.AsuSky.wake(); } catch (e) {}
       if (animationFrameId == null) renderDomainCanvas();
       resumeArtCycling();
     }
@@ -7617,8 +7620,7 @@
       if (!waiter) return;
       folderShufflePrefetchWaiter = null;
       try {
-        waiter.video.removeEventListener('loadeddata', waiter.handler);
-        waiter.video.removeEventListener('playing', waiter.handler);
+        waiter.video.removeEventListener('canplaythrough', waiter.handler);
       } catch (e) {}
     }
 
@@ -7663,22 +7665,24 @@
       // non-playing element. Remote embeds keep their own site-controlled loads.
       if (route.kind !== 'video') return;
 
+      // Never steal bandwidth from what is playing: a remote clip must first have
+      // enough buffered to play through (readyState 4) before the next one starts
+      // downloading. Local Blob files cost no network and prefetch right away.
       const currentVideo = theaterVideoEl();
-      if (!currentReady && currentVideo && currentVideo.isConnected && currentVideo.readyState < 2 && !currentVideo.__asuPlaybackStarted) {
+      const currentIsLocal = !!(currentVideo && /^blob:/.test(currentVideo.currentSrc || currentVideo.src || ''));
+      if (currentVideo && currentVideo.isConnected && !currentIsLocal && currentVideo.readyState < 4) {
         const currentKey = folderShuffleQueue[folderShufflePtr];
         const waiter = { key: nextKey, currentKey, video: currentVideo, handler: null };
         waiter.handler = () => {
           try {
-            currentVideo.removeEventListener('loadeddata', waiter.handler);
-            currentVideo.removeEventListener('playing', waiter.handler);
+            currentVideo.removeEventListener('canplaythrough', waiter.handler);
           } catch (e) {}
           if (folderShufflePrefetchWaiter === waiter) folderShufflePrefetchWaiter = null;
           if (folderShuffleActive && folderShuffleQueue[folderShufflePtr] === currentKey &&
               theaterVideoEl() === currentVideo) prefetchNextShuffleItem(true);
         };
         folderShufflePrefetchWaiter = waiter;
-        currentVideo.addEventListener('loadeddata', waiter.handler);
-        currentVideo.addEventListener('playing', waiter.handler);
+        currentVideo.addEventListener('canplaythrough', waiter.handler);
         return;
       }
 

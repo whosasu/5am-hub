@@ -114,7 +114,15 @@
     if (artwork) artwork.style.visibility = 'hidden';
     dropPoster();
     card.classList.add('journal-has-video');
-    if (sources.length > 1) prepare(nextIndex());
+    // The next clip is fetched only near the end of this one (see the heartbeat), so
+    // it doesn't fight the home cards and the playing clip for bandwidth.
+  }
+  const PREFETCH_LEAD = 7;                     // seconds before the end to start the next clip
+  function abortPending() {                    // stop downloading a clip that isn't on screen
+    const v = pending; pending = null;
+    if (!v) return;
+    v.dataset.loadToken = String(Number(v.dataset.loadToken || 0) + 1);
+    try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) {}
   }
   // Present `v` as soon as it has a real decoded frame; never wait forever.
   function presentWhenReady(v) {
@@ -214,6 +222,7 @@
     if (!audioAllowed()) muteNow();
     if (!visualAllowed()) {
       if (document.hidden || !pageActive) pauseNow();
+      if (active && home.classList.contains('hidden')) abortPending();   // Storage/Theater get the network
       return;
     }
     if (active && !active.ended) playSafely(active);
@@ -230,6 +239,9 @@
     if (active) {
       const v = active, dur = v.duration;
       const atEnd = v.ended || (Number.isFinite(dur) && dur > 0 && v.currentTime >= dur - 0.06);
+      if (!pending && sources.length > 1 && !atEnd && Number.isFinite(dur) && dur - v.currentTime < PREFETCH_LEAD) {
+        prepare(nextIndex());
+      }
       if (atEnd && sources.length > 1) {
         if (!pending || pending.paused) advance();
       } else if (v.paused) {
