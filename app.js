@@ -722,39 +722,35 @@
 
     function deleteLink(id, cat, e) {
       if (e) e.stopPropagation();
-      // Remove from custom links if it exists there
-      let customLinks = getCustomLinks();
-      const isCustom = customLinks.some(l => l.id === id);
-      if (isCustom) {
-        const deletedItem = customLinks.find(l => l.id === id);
-        saveCustomLinks(customLinks.filter(l => l.id !== id));
-        pushUndo({
-          type: 'DELETE_CUSTOM_LINK',
-          description: `Deleted "${deletedItem?.title || 'link'}"`,
-          undo: async () => {
-            const current = getCustomLinks();
-            current.unshift(deletedItem);
-            saveCustomLinks(current);
-            renderCategoryCards(cat);
-          }
-        });
-      } else {
-        // Preset link: track in deleted preset ids
-        const deletedIds = getDeletedPresetIds();
-        if (!deletedIds.includes(id)) {
-          deletedIds.push(id);
-          saveDeletedPresetIds(deletedIds);
-          pushUndo({
-            type: 'DELETE_PRESET_LINK',
-            description: `Removed link`,
-            undo: async () => {
-              const currentDeleted = getDeletedPresetIds().filter(dId => dId !== id);
-              saveDeletedPresetIds(currentDeleted);
-              renderCategoryCards(cat);
-            }
-          });
+      // Remove EVERY stored copy of this link: the custom record and/or the preset
+      // (hub-defaults) entry with this id, plus any url+title twin hidden as a duplicate.
+      // Otherwise deleting one copy lets a hidden copy come back on the next load.
+      const target = rawCategoryItems(cat).find(it => it.id === id);
+      const key = target && target.url ? catLinkKey(target) : null;
+      const matches = it => it.id === id || (key && it.url && catLinkKey(it) === key);
+      const twinIds = new Set(rawCategoryItems(cat).filter(matches).map(it => it.id));
+      twinIds.add(id);
+      const customsBefore = getCustomLinks();
+      const deletedBefore = getDeletedPresetIds();
+      const customsAfter = customsBefore.filter(l => !(twinIds.has(l.id) && (l.category === cat || l.id === id)));
+      const presetIds = new Set((PRESET_DATA[cat] || []).map(p => p.id));
+      const deletedAfter = [...deletedBefore];
+      for (const tid of twinIds) if (presetIds.has(tid) && !deletedAfter.includes(tid)) deletedAfter.push(tid);
+      saveCustomLinks(customsAfter);
+      saveDeletedPresetIds(deletedAfter);
+      pushUndo({
+        type: 'DELETE_CATEGORY_LINK',
+        description: `Deleted "${(target && target.title) || 'link'}"`,
+        undo: async () => {
+          const removed = customsBefore.filter(l => !customsAfter.includes(l));
+          const cur = getCustomLinks();
+          const have = new Set(cur.map(l => l.id));
+          saveCustomLinks([...removed.filter(l => !have.has(l.id)), ...cur]);
+          const added = new Set(deletedAfter.filter(x => !deletedBefore.includes(x)));
+          saveDeletedPresetIds(getDeletedPresetIds().filter(x => !added.has(x)));
+          renderCategoryCards(cat);
         }
-      }
+      });
       renderCategoryCards(cat);
       showToast('Link removed (Ctrl+Z to Undo)');
     }
@@ -777,7 +773,26 @@
 
     /* Optional site-wide defaults from hub-defaults.js (made by "Export defaults").
        Replaces the built-in preset lists; each browser's own edits still apply on top. */
-    const HUB_DEFAULTS = (window.HUB_DEFAULTS && typeof window.HUB_DEFAULTS === 'object') ? window.HUB_DEFAULTS : null;
+    /* hub-defaults.js is ~70KB; on a flaky connection it can fail to load, and the hub
+       used to fall back to the ORIGINAL built-in presets (old links coming back, doubled
+       lineup). Keep a small local copy of the last good defaults (links + order, no
+       covers) and use it whenever the file doesn't arrive. */
+    const HUB_DEFAULTS_CACHE_KEY = 'domain_asu_hub_defaults_cache';
+    const HUB_DEFAULTS = (() => {
+      const live = (window.HUB_DEFAULTS && typeof window.HUB_DEFAULTS === 'object') ? window.HUB_DEFAULTS : null;
+      if (live && live.categories) {
+        try {
+          const slim = JSON.stringify({ version: live.version, exportedAt: live.exportedAt, categories: live.categories, order: live.order || {} });
+          if (localStorage.getItem(HUB_DEFAULTS_CACHE_KEY) !== slim) localStorage.setItem(HUB_DEFAULTS_CACHE_KEY, slim);
+        } catch (e) {}
+        return live;
+      }
+      try {
+        const cached = JSON.parse(localStorage.getItem(HUB_DEFAULTS_CACHE_KEY) || 'null');
+        if (cached && cached.categories) { console.warn('hub-defaults.js missing — using the cached defaults'); return cached; }
+      } catch (e) {}
+      return live;
+    })();
     if (HUB_DEFAULTS && HUB_DEFAULTS.categories) {
       for (const [cat, list] of Object.entries(HUB_DEFAULTS.categories)) {
         if (Array.isArray(list)) PRESET_DATA[cat] = list.map(it => ({ ...it }));
@@ -803,15 +818,32 @@
     // Builds the FULL visible item list for a category (presets minus deleted + customs),
     // sorted by the saved drag order. Items not present in the saved order (e.g. freshly
     // added links, or presets restored later) float to the TOP so they're easy to spot.
-    function buildCategoryItems(category) {
-      const deletedPresets = getDeletedPresetIds();
-      const presets = (PRESET_DATA[category] || []).filter(item => !deletedPresets.includes(item.id));
-      const presetIds = new Set(presets.map(p => p.id));
-      // A link exported into hub-defaults.js keeps its id: don't list it twice.
-      const customs = getCustomLinks().filter(item => item.category === category && !presetIds.has(item.id));
+    // A link's identity for duplicate detection: same address + same name = same link,
+    // whatever id it ended up with (preset vs. custom copy, re-imported backup, ...).
+    function catLinkKey(it) {
+      const url = String(it.url || '').trim().toLowerCase()
+        .replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[/#?]+$/, '');
+      return url + '|' + String(it.title || '').trim().toLowerCase();
+    }
+    // Every stored copy (presets not deleted + customs) for a category, overrides applied.
+    function rawCategoryItems(category) {
+      const deletedPresets = new Set(getDeletedPresetIds());
+      const presets = (PRESET_DATA[category] || []).filter(item => !deletedPresets.has(item.id));
+      const customs = getCustomLinks().filter(item => item && item.category === category);
       const ovr = getLinkOverrides();
-      const allItems = [...presets, ...customs].map(it => (ovr[it.id] ? { ...it, ...ovr[it.id] } : it));
-
+      return [...presets, ...customs].map(it => (ovr[it.id] ? { ...it, ...ovr[it.id] } : it));
+    }
+    function buildCategoryItems(category) {
+      // Drop repeats: same id (a link exported into hub-defaults.js keeps its id) or the
+      // same url+title under another id. The first copy (the preset) wins.
+      const seenIds = new Set(), seenKeys = new Set();
+      const allItems = [];
+      for (const it of rawCategoryItems(category)) {
+        const k = catLinkKey(it);
+        if (seenIds.has(it.id) || (it.url && seenKeys.has(k))) continue;
+        seenIds.add(it.id); if (it.url) seenKeys.add(k);
+        allItems.push(it);
+      }
       const order = getCategoryOrder(category);
       if (order.length > 0) {
         allItems.sort((a, b) => {
