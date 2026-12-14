@@ -2164,6 +2164,7 @@
     //     EXPIRED signed stream tokens — fine for posters, poison for playback).
     //   Layers: [allorigins unless jina-first] → Jina (x-respond-with: html —
     //   CORS preflight verified for null origins) → Wayback id_ (unless liveOnly).
+    var HUB_XH_RELAY = 'https://jykjcrvefcjohhisgjuo.supabase.co/functions/v1/xh-page?url=';
     var pageFetchInflight = new Map();
     var pageFetchCache = new Map();
     var pageFetchLastJina = 0;
@@ -2191,11 +2192,6 @@
       // allowed, and storage-access-by-user-activation lets cookie-partitioned
       // players ask the browser for storage when the user clicks play.
       const base = 'allow-scripts allow-same-origin allow-presentation allow-forms allow-pointer-lock allow-modals allow-storage-access-by-user-activation';
-      // xHamster lays a full-size ad link over its player: the first click must be
-      // allowed to open it, or the click is swallowed and play never starts.
-      // Popups only (no allow-popups-to-escape-sandbox, no top navigation): the
-      // ad opens as a sandboxed tab, the hub itself can never be navigated away.
-      try { if (isXhamsterHost(new URL(src).hostname)) return base + ' allow-popups'; } catch (e) {}
       return base;
     }
     function showEmbedStallOverlay(layer, src, isLoop) {
@@ -2271,8 +2267,13 @@
           const res = await fetchWithTimeout('https://api.allorigins.win/raw?url=' + encodeURIComponent(snap), 20000);
           return readHtml(res);
         };
+        // xHamster: the hub's own Supabase relay (xh-page) fetches the watch page
+        // server-side — public relays get walled/rate-limited, this one doesn't.
+        const hubRelayAttempt = () => fetchWithTimeout(HUB_XH_RELAY + enc, 20000).then(readHtml);
+        let isXh = false; try { isXh = isXhamsterHost(new URL(targetUrl).hostname); } catch (e) {}
         const attempts = hostPrefersJina(targetUrl) ? [jinaAttempt] : [aoAttempt, jinaAttempt];
         const names = hostPrefersJina(targetUrl) ? ['jina'] : ['allorigins', 'jina'];
+        if (isXh) { attempts.unshift(hubRelayAttempt); names.unshift('hub-relay'); }
         if (!liveOnly) { attempts.push(waybackAttempt); names.push('wayback'); }
         let ni = 0;
         for (const attempt of attempts) {
