@@ -6,7 +6,7 @@
    - Export defaults (hub-defaults.js)
    - Replay intro */
 (() => {
-  const HUB_VERSION = '1.0.21';   // bump on every update (shown at the bottom of Settings)
+  const HUB_VERSION = '1.0.22';   // bump on every update (shown at the bottom of Settings)
   const VOLUME_KEY = 'domain_asu_journal_volume', MOTION_KEY = 'domain_asu_sky_motion';
   const get = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } };
   const set = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
@@ -45,6 +45,7 @@
         <h3>Space</h3>
         <label class="bh-toggle"><input id="bhMotion" type="checkbox"><span class="bh-switch"></span><span>Background motion</span></label>
         <label class="bh-toggle"><input id="bhSfx" type="checkbox"><span class="bh-switch"></span><span>Intro sound effects</span></label>
+        <label class="bh-toggle"><input id="bhFullscreen" type="checkbox"><span class="bh-switch"></span><span>Open in fullscreen</span></label>
       </section>
 
       <section class="bh-sec">
@@ -86,6 +87,9 @@
   function syncLock() { const en = lockEnabled(); lock.checked = en; showFields(false); changeBtn.classList.toggle('bh-hide', !en); }
   function say(text, err) { msg.textContent = text; msg.classList.toggle('err', !!err); }
   sfx.addEventListener('change', () => set(SFX_KEY, sfx.checked ? '1' : '0'));
+  // Open in fullscreen: OFF by default (fullscreen.js reads the same key)
+  const FS_KEY = 'domain_asu_open_fullscreen', fsToggle = dlg.querySelector('#bhFullscreen');
+  fsToggle.addEventListener('change', () => set(FS_KEY, fsToggle.checked ? '1' : '0'));
   lock.addEventListener('change', () => {
     if (lock.checked) { if (!lockEnabled()) { showFields(true); say('Choose your code, then Save.'); } }
     else { if (lockEnabled() && window.hubStorageDisableLock) hubStorageDisableLock(); syncLock(); say('Storage lock is off. Storage opens straight away.'); }
@@ -104,6 +108,7 @@
     vol.style.setProperty('--fill', v + '%');
     motion.checked = get(MOTION_KEY, '1') !== '0';
     sfx.checked = get(SFX_KEY, '1') !== '0';
+    fsToggle.checked = get(FS_KEY, '0') === '1';
     syncLock(); say('');
   }
   vol.addEventListener('input', () => {
