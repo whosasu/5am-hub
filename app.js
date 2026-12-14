@@ -2048,6 +2048,11 @@
           m = u.pathname.match(/^\/(?:video|videos|embed)\/(\d+)/i);
           if (m) return { src: 'https://' + u.hostname + '/embed/' + m[1], label: 'Rule34Video' };
         }
+        // 3dporndude.com (same KVS engine): /video/<id>/<slug>/ → /embed/<id>
+        if (/(^|\.)3dporndude\.com$/i.test(h)) {
+          m = u.pathname.match(/^\/(?:video|videos|embed)\/(\d+)/i);
+          if (m) return { src: 'https://' + u.hostname + '/embed/' + m[1], label: '3DPornDude' };
+        }
         // EPORNER: /video-<id>/<slug>/ (also /hd-porn/<id>/ and /embed/<id>/) → /embed/<id>/
         { const epId = epornerVideoId(url); if (epId) return { src: 'https://www.eporner.com/embed/' + epId + '/', label: 'Eporner' }; }
         // Pornhub: viewkey param or /view/<key>
