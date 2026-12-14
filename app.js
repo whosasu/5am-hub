@@ -5585,6 +5585,8 @@
           </div>
         `;
       }).join('');
+      // Site links (xHamster/Pornhub/rule34): resolve poster + stream as cards scroll into view
+      armSitePosterIO(grid);
     }
 
     /* Handler for opening stored links reliably */
