@@ -2190,7 +2190,13 @@
       // relaxation let the hamster player escape into a new tab), modals stay
       // allowed, and storage-access-by-user-activation lets cookie-partitioned
       // players ask the browser for storage when the user clicks play.
-      return 'allow-scripts allow-same-origin allow-presentation allow-forms allow-pointer-lock allow-modals allow-storage-access-by-user-activation';
+      const base = 'allow-scripts allow-same-origin allow-presentation allow-forms allow-pointer-lock allow-modals allow-storage-access-by-user-activation';
+      // xHamster lays a full-size ad link over its player: the first click must be
+      // allowed to open it, or the click is swallowed and play never starts.
+      // Popups only (no allow-popups-to-escape-sandbox, no top navigation): the
+      // ad opens as a sandboxed tab, the hub itself can never be navigated away.
+      try { if (isXhamsterHost(new URL(src).hostname)) return base + ' allow-popups'; } catch (e) {}
+      return base;
     }
     function showEmbedStallOverlay(layer, src, isLoop) {
       if (!layer || layer.querySelector('.th-embed-stall')) return;
