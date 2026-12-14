@@ -981,7 +981,7 @@
       const ytPrevId = extractYouTubeVideoId(item.url || '');
       const autoPrev = ytPrevId ? 'https://img.youtube.com/vi/' + ytPrevId + '/hqdefault.jpg' : (siteOf(item.url || '') && item.previewImg ? item.previewImg : '');
       let sitePrevAttrs = '';
-      if (siteOf(item.url || '') && (siteStreamStale(item) || !item.previewImg)) {
+      if (siteOf(item.url || '') && (siteStreamStale(item) || !item.previewImg || xhNeedsThumb(item))) {
         sitePrevAttrs = ' data-siteprev="1" data-siteprev-id="' + item.id + '" data-siteprev-scope="cat" data-siteprev-cat="' + category + '"';
       }
       const chain = tileLogoChain(domain);
@@ -4428,6 +4428,13 @@
       if (site === 'rule34') return !extractKvsStreams(html);
       return false;
     }
+    // A real per-video xHamster thumbnail lives on xhcdn under the video's
+    // numeric path (…/031/691/505/…). Older resolves stored the site logo or a
+    // censored/blurred placeholder instead — those get replaced once.
+    function isRealXhThumb(u) { return /xhcdn\.com\//i.test(u || '') && /\/\d{3}\/\d{3}\/\d{3}\//.test(u || ''); }
+    function xhNeedsThumb(item) {
+      return !!item && siteOf(item.url || '') === 'xhamster' && item.previewFrom !== 'xh-page';
+    }
     function xhamsterMirrorVariant(url) {
       try {
         const u = new URL(url);
@@ -4553,6 +4560,9 @@
       }
       if (embedUrl && /^https?:/i.test(embedUrl) && !rec.siteEmbedUrl) patch.siteEmbedUrl = embedUrl;
       if (thumb && /^https?:/i.test(thumb) && !rec.previewImg) patch.previewImg = thumb;
+      if (site === 'xhamster' && isRealXhThumb(thumb) && rec.previewFrom !== 'xh-page') {
+        patch.previewImg = thumb; patch.previewFrom = 'xh-page';
+      }
       if (!Object.keys(patch).length) return { ok: false, note: note || 'nothing usable in page' };
       if (job.scope === 'cat') {
         const ovr = getLinkOverrides();
@@ -4592,7 +4602,9 @@
       if (!thumb) return;
       if (scope === 'cat') {
         const card = document.getElementById('catCard_' + category + '_' + id);
-        if (card && !card.querySelector('img.cat-auto-prev')) {
+        const existing = card && card.querySelector('img.cat-auto-prev');
+        if (existing) { if (existing.src !== thumb) existing.src = thumb; return; }
+        if (card) {
           const im = document.createElement('img');
           im.className = 'cat-auto-prev absolute inset-0 w-full h-full object-cover pointer-events-none';
           im.loading = 'lazy';
@@ -5484,7 +5496,7 @@
         // background — armed when the card scrolls INTO VIEW (queueing all of
         // 200+ links at render starves the relay budget and loses posters).
         let sitePrevAttrs = '';
-        if (siteOf(item.url || '') && (siteStreamStale(item) || !item.previewImg)) {
+        if (siteOf(item.url || '') && (siteStreamStale(item) || !item.previewImg || xhNeedsThumb(item))) {
           sitePrevAttrs = ' data-siteprev="1" data-siteprev-id="' + item.id + '" data-siteprev-scope="storage"';
         }
 
