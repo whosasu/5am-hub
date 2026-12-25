@@ -413,11 +413,16 @@
       return [...document.querySelectorAll('#wiiCoverStage .domain-card')];
     }
 
+    let wiiLastLaidIndex = null;
     function layoutWiiCoverflow() {
       const covers = wiiCovers();
       if (!covers.length) return;
       const n = covers.length;
       wiiActiveIndex = ((wiiActiveIndex % n) + n) % n;
+      const deckMoved = wiiLastLaidIndex !== null && wiiLastLaidIndex !== wiiActiveIndex;
+      wiiLastLaidIndex = wiiActiveIndex;
+      if (deckMoved && window.hubDeckShifted) window.hubDeckShifted();
+      const now = performance.now();
       // Size the deck so the outermost cards reach the left/right edges of the page.
       const maxOff = Math.max(1, Math.floor(n / 2));
       const stageEl = document.getElementById('wiiCoverStage');
@@ -437,7 +442,21 @@
         const ry=off===0?0:(off>0?-32:32);
         const sc = off === 0 ? 1.08 : .94 * Math.pow(.965, abs - 1);
         const op=1;el.dataset.active=String(off===0);document.querySelectorAll('#hubCategories button').forEach((b,k)=>b.setAttribute('aria-current',String(k===wiiActiveIndex)));
-        el.style.zIndex = String(100 - abs);
+        // A card that wraps to the opposite edge travels across the whole deck: keep it
+        // BEHIND every other card until it has arrived (also through fast repeated scrolls,
+        // which retarget it mid-flight), then give it its normal depth.
+        const prevOff = el._deckOff;
+        el._deckOff = off;
+        if (prevOff !== undefined && Math.abs(off - prevOff) > 1) el._wrapUntil = now + 360;
+        else if (el._wrapUntil && now < el._wrapUntil && off !== prevOff) el._wrapUntil = now + 360;
+        const z = String(100 - abs);
+        if (el._wrapUntil && now < el._wrapUntil) {
+          el.style.zIndex = '1';
+          clearTimeout(el._wrapTimer);
+          el._wrapTimer = setTimeout(() => { el._wrapUntil = 0; el.style.zIndex = String(100 - Math.abs(el._deckOff)); }, el._wrapUntil - now);
+        } else {
+          el.style.zIndex = z;
+        }
         el.style.opacity = String(op);
         const transform=`translateX(${x}px) rotateY(${ry}deg) scale(${sc})`;el.style.setProperty('--deck-transform',transform);el.style.transform=transform;
         el.style.pointerEvents = op === 0 ? 'none' : '';

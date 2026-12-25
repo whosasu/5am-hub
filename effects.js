@@ -128,8 +128,24 @@
     lifted = card;
     if (card) card.classList.add('is-lifted');
   }
+  // The lift (z-index above every card) only updates on pointer moves. Scrolling the deck
+  // with the wheel moved a lifted card away while it kept its lift, so an edge card wrapping
+  // to the other side slid across IN FRONT of the whole deck. Any deck move now drops the
+  // lift; once the cards settle, the card under the pointer lifts again.
+  let lastPt = null, relift = 0;
+  window.hubDeckShifted = () => {
+    setLifted(null);
+    clearTimeout(relift);
+    relift = setTimeout(() => {
+      if (!lastPt) return;
+      const el = document.elementFromPoint(lastPt.x, lastPt.y);
+      const card = el && el.closest && el.closest('#wiiCoverStage .domain-card');
+      if (card) setLifted(card);
+    }, 380);
+  };
   document.addEventListener('pointermove', e => {
     if (e.pointerType === 'touch') return;
+    lastPt = { x: e.clientX, y: e.clientY };
     const hit = e.target.closest && e.target.closest('#wiiCoverStage .domain-card');
     if (lifted && lifted !== hit && lifted.isConnected) {
       const r = lifted.getBoundingClientRect();
