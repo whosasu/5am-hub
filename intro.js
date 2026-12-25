@@ -1,4 +1,4 @@
-/* Asü — black-hole intro (WebGL, rendered live; Blender-inspired, not Blender-rendered).
+/* Asü — black-hole intro (WebGL, rendered live; the black hole is ray-traced through curved space).
    1. The Hub's own deep-space sky fades in; a black hole forms and lenses it.
    2. "A", "s", "ü" — a custom geometric space typeface, extruded into true 3D
       polished chrome (raymarched signed-distance solids with rounded bevels,
@@ -267,6 +267,7 @@
   const FS = `precision highp float;
 uniform sampler2D uSky,uSdf;uniform vec2 uRes;
 uniform float uT,uRs,uDisk,uStars,uFlash,uPortal,uCamD,uSweep;
+uniform float uBhD,uIncl,uAz,uRoll,uFall;      // black-hole camera: distance (Rs=1), inclination, azimuth, roll, fall speed
 uniform mat3 uR0,uR1,uR2;uniform vec4 uP0,uP1,uP2;uniform vec3 uX0,uX1,uX2;
 const float TILEN=3.,BX0=${BX0}.,BY0=${BY0}.,BS=${BS}.,RANGE=${RANGE}.,TILE=${TILE}.;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
@@ -318,33 +319,110 @@ vec3 env(vec3 R){
  c+=vec3(1.,.86,.66)*uDisk*exp(-pow((R.y+.02)/.1,2.))*smoothstep(.25,-.6,R.z)*2.4; // accretion-disk light (bevels)
  c+=texture2D(uSky,R.xy*.45+.5).rgb*.45;                                     // star sparkle
  return c;}
+// ================= 3D black hole (traced through curved space) =================
+float hash3(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
+// procedural stars for directions the screen snapshot doesn't cover (strongly bent rays)
+vec3 starsProc(vec3 d){
+ vec3 c=vec3(0.);
+ for(int i=0;i<2;i++){
+  float sc=i==0?90.:210.;vec3 q=d*sc;vec3 id=floor(q);float h=hash3(id);
+  if(h>.982){vec3 f=fract(q)-.5-(vec3(hash3(id+1.),hash3(id+2.),hash3(id+3.))-.5)*.6;c+=vec3(1.,.97,.92)*exp(-dot(f,f)*(i==0?60.:110.))*(h-.982)*70.;}
+ }
+ c+=vec3(.5,.5,.55)*pow(noise(d.xy*3.+d.z*2.)*noise(d.yz*5.1),3.)*.25;   // faint dust
+ return c*uStars;}
+// camera basis of the black-hole camera
+vec3 CU,CV,CW;const float FOC=1.6;
+// sky for a direction: the Hub's own star snapshot where it maps on screen, procedural elsewhere
+vec3 skyDir(vec3 d,float blur){
+ float z=dot(d,CW);
+ vec3 proc=starsProc(d);
+ if(z<.05)return proc;
+ vec2 q=vec2(dot(d,CU),dot(d,CV))/z*FOC;   // back onto the screen plane: an unbent ray lands on its own pixel
+ vec2 uv=(q*uRes.y+.5*uRes)/uRes;
+ float inside=smoothstep(0.,.04,uv.x)*smoothstep(1.,.96,uv.x)*smoothstep(0.,.04,uv.y)*smoothstep(1.,.96,uv.y);
+ vec3 tc=texture2D(uSky,clamp(uv,0.,1.)).rgb;
+ if(blur>.001){   // falling in: stars streak radially (motion blur), with a touch of chromatic split
+  vec2 c0=(q*(1.-blur*.06)*uRes.y+.5*uRes)/uRes,c1=(q*(1.-blur*.12)*uRes.y+.5*uRes)/uRes,c2=(q*(1.-blur*.18)*uRes.y+.5*uRes)/uRes;
+  vec3 a=texture2D(uSky,clamp(c0,0.,1.)).rgb,b=texture2D(uSky,clamp(c1,0.,1.)).rgb,e=texture2D(uSky,clamp(c2,0.,1.)).rgb;
+  tc=vec3(tc.r*.4+a.r*.3+b.r*.2+e.r*.1, tc.g*.25+a.g*.35+b.g*.25+e.g*.15, tc.b*.15+a.b*.3+b.b*.3+e.b*.25)*(1.+blur*.6);
+ }
+ return mix(proc,tc*uStars,inside);}
+const float RIN=3.,ROUT=15.;   // disk: innermost stable orbit (3 Rs) out to 15 Rs
+// accretion disk emission where a ray crosses the disk plane (rgb = light, a = opacity)
+vec4 disk(vec3 hp,vec3 v){
+ float r=length(hp.xz);
+ float edge=smoothstep(RIN,RIN+.35,r)*smoothstep(ROUT,ROUT-6.,r);
+ if(edge<=0.)return vec4(0.);
+ float ang=atan(hp.z,hp.x);
+ float om=pow(r,-1.5)*2.2;                                   // Keplerian: inner gas laps the outer gas
+ float a=ang+uT*om;
+ float streak=noise(vec2(r*3.1,a*2.)) *.6+noise(vec2(r*9.,a*5.+3.))*.4;                     // spiral lanes
+ float clump=noise(vec2(a*6.,r*1.7))*noise(vec2(a*13.+1.7,r*4.3));
+ float fil=noise(vec2(r*22.,a*11.+uT*.3))*noise(vec2(r*41.+5.,a*23.));          // fine filaments: show up close
+ float near=smoothstep(12.,3.,uBhD);
+ float tex=.35+.65*mix(streak,clump,.35);tex*=mix(1.,.55+.9*fil,.55*near+.15);
+ float x=RIN/r;float prof=pow(x,2.2)*pow(max(1.-sqrt(x*.98),0.),.35)*3.2;                 // thin-disk temperature falloff
+ vec3 vel=normalize(vec3(hp.z,0.,-hp.x))*sqrt(.5/r);          // orbital velocity (fraction of c)
+ vec3 toObs=-normalize(v);
+ float b2=dot(vel,vel),gam=1./sqrt(1.-b2);
+ float g=sqrt(max(1.-1./r,.02))/(gam*(1.-dot(vel,toObs)));   // Doppler + gravitational shift
+ float I=prof*tex*pow(g,3.)*edge;
+ vec3 hot=mix(vec3(1.,.8,.6),vec3(1.,.97,.92),smoothstep(.12,.8,prof*g));   // cream-white like the original disk, warmer outside
+ hot=mix(hot,vec3(.86,.92,1.),smoothstep(1.15,1.6,g)*.5);     // approaching side runs slightly blue-white
+ float alpha=clamp(prof*tex*1.6,0.,.92)*edge;
+ return vec4(hot*I*1.7,alpha);}
+// trace one pixel; returns colour, writes captured (1 = fell into the hole)
+vec3 blackHole(vec2 p,out float captured){
+ float ci=cos(uIncl);
+ vec3 ro=uBhD*vec3(sin(uAz)*ci,sin(uIncl),-cos(uAz)*ci);
+ CW=normalize(-ro);vec3 up=vec3(sin(uRoll),cos(uRoll),0.);
+ CU=normalize(cross(CW,up));CV=cross(CU,CW);
+ vec3 rd=normalize(p.x*CU+p.y*CV+FOC*CW);
+ vec3 pos=ro,v=rd;captured=0.;
+ vec3 col=vec3(0.),glow=vec3(0.);float trans=1.,minR=1e3;
+ float b=length(cross(pos,v));
+ const float RMAX=30.;
+ if(b>RMAX){
+  // far from the hole: no visible bending, keep the sky exactly as the Hub shows it
+ }else{
+  float tb=-dot(pos,v),d2=dot(pos,pos)-tb*tb;
+  if(dot(pos,pos)>RMAX*RMAX){pos+=v*(tb-sqrt(max(RMAX*RMAX-d2,0.)));}
+  float h2=dot(cross(pos,v),cross(pos,v));
+  for(int i=0;i<110;i++){
+   float r=length(pos);minR=min(minR,r);
+   if(r<1.){captured=1.;break;}
+   float dt=clamp(.075*r,.025,1.6);
+   vec3 acc=-1.5*h2*pos/pow(r,5.);
+   vec3 np=pos+v*dt+.5*acc*dt*dt;
+   vec3 nacc=-1.5*h2*np/pow(length(np),5.);
+   v+=.5*(acc+nacc)*dt;
+   if(pos.y*np.y<0.){
+    vec3 hp=mix(pos,np,pos.y/(pos.y-np.y));
+    vec4 dc=disk(hp,v);col+=trans*dc.rgb*uDisk;trans*=1.-dc.a*uDisk;
+   }
+   float rr=length(np.xz);
+   glow+=trans*vec3(1.,.8,.6)*exp(-abs(np.y)*2.2)*smoothstep(ROUT,RIN,rr)*smoothstep(RIN*.7,RIN*1.4,rr)*dt*.012;   // haze above/below the disk
+   pos=np;
+   if(trans<.03)break;
+   if(dot(pos,pos)>RMAX*RMAX&&dot(pos,v)>0.)break;
+  }
+  if(captured<.5&&length(pos)<RMAX*.98&&trans>.03){captured=step(length(pos),1.6);}   // ran out of steps while spiralling = inside
+ }
+ float ring=exp(-pow((minR-1.52)*5.,2.))*(1.-captured);                                // photon ring
+ glow+=vec3(1.,.9,.78)*(ring*.9+exp(-(minR-1.5)*1.6)*.12*(1.-captured))*uDisk;
+ vec3 bg=captured>.5?vec3(0.):skyDir(normalize(v),uFall);
+ return col+glow+bg*trans;}
 void main(){
  vec2 p=(gl_FragCoord.xy-.5*uRes)/uRes.y;
  float r=length(p);float rs=max(uRs,1e-5);
- // ---------- background: lensed sky, accretion disk, horizon ----------
- vec2 src=p-normalize(p+1e-6)*(rs*rs*1.55/max(r,1e-4))*step(1e-4,uRs);
- vec3 col=sky(src);
- float alpha=1.;
+ // ---------- background: 3D black hole (ray-traced lensing, disk, photon ring) ----------
+ vec3 col;float alpha=1.;
  if(uRs>1e-4){
-  float hr=r/rs;
-  float ci=.17;vec2 dd=vec2(p.x,p.y/ci)/rs;float qr=length(dd);float ang=atan(dd.y,dd.x);
-  float kep=uT*1.7*pow(2.2/max(qr,1.),1.5);
-  float tex=.55+.45*noise(vec2((ang+kep)*5.,qr*3.2))*noise(vec2((ang+kep)*11.,qr*7.));
-  float prof=smoothstep(1.9,2.4,qr)*smoothstep(6.,3.,qr)*pow(2.4/max(qr,2.),2.);
-  float beam=1.+.75*(-dd.x/max(qr,1e-3));
-  vec3 hot=mix(vec3(1.,.80,.60),vec3(1.,.97,.92),smoothstep(5.,2.2,qr));
-  vec3 disk=hot*prof*tex*beam*1.5*uDisk;
-  float a2=atan(p.y,p.x);
-  float halo=smoothstep(1.03,1.16,hr)*smoothstep(2.05,1.3,hr)*(.45+.55*abs(sin(a2)))*(.6+.4*noise(vec2(a2*6.+uT*1.2,hr*4.)));
-  float ring=exp(-pow((hr-1.06)*28.,2.));
-  vec3 lensed=vec3(1.,.9,.78)*(halo*.8+ring*1.4)*uDisk;
-  bool front=p.y<0.;
-  if(!front)col+=disk*step(1.,hr);
-  col+=lensed;
-  float hor=smoothstep(.985,1.015,hr);
-  col*=hor;
-  alpha=mix(1.,hor,uPortal);                // portal: inside the horizon shows the live Hub
-  if(front)col+=disk;
+  float cap;col=blackHole(p,cap);
+  alpha=mix(1.,1.-cap,uPortal);              // portal: the shadow becomes a window onto the live Hub
+  col*=alpha;
+ }else{
+  CU=vec3(1,0,0);CV=vec3(0,1,0);CW=vec3(0,0,1);col=sky(p);
  }
  col+=vec3(1.,.96,.9)*uFlash*(exp(-r*18.)*1.4+exp(-r*4.)*.12);
  // ---------- 3D chrome letters ----------
@@ -382,6 +460,8 @@ void main(){
    col=mix(col,c,cov);alpha=mix(alpha,1.,cov);
   }
  }
+ col*=1.-.22*pow(r*.9,2.2);                                          // lens vignette
+ col+=(hash(gl_FragCoord.xy+fract(uT)*91.)-.5)*.018*alpha;          // fine film grain
  vec3 hi=max(col-.78,0.);col=min(col,.78)+.22*(1.-exp(-hi*2.6));   // linear up to .78, soft shoulder above
  gl_FragColor=vec4(col*alpha,alpha);
 }`;
@@ -397,7 +477,7 @@ void main(){
     const b = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, b);
     g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), g.STATIC_DRAW);
     const loc = g.getAttribLocation(pr, 'p'); g.enableVertexAttribArray(loc); g.vertexAttribPointer(loc, 2, g.FLOAT, false, 0, 0);
-    const U = {}; for (const n of ['uSky', 'uSdf', 'uRes', 'uT', 'uRs', 'uDisk', 'uStars', 'uFlash', 'uPortal', 'uCamD', 'uSweep', 'uR0', 'uR1', 'uR2', 'uP0', 'uP1', 'uP2', 'uX0', 'uX1', 'uX2']) U[n] = g.getUniformLocation(pr, n);
+    const U = {}; for (const n of ['uSky', 'uSdf', 'uRes', 'uT', 'uRs', 'uDisk', 'uStars', 'uFlash', 'uPortal', 'uCamD', 'uSweep', 'uR0', 'uR1', 'uR2', 'uP0', 'uP1', 'uP2', 'uX0', 'uX1', 'uX2', 'uBhD', 'uIncl', 'uAz', 'uRoll', 'uFall']) U[n] = g.getUniformLocation(pr, n);
     g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, true);
     const tex = (unit, img) => {
       const t = g.createTexture(); g.activeTexture(g.TEXTURE0 + unit); g.bindTexture(g.TEXTURE_2D, t);
@@ -421,6 +501,17 @@ void main(){
     return new Float32Array([m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]);
   }
 
+  // Black-hole camera distance (Rs = 1) that makes the shadow's on-screen radius equal s
+  // (screen units, height = 1). Schwarzschild shadow: sin(theta) = (3*sqrt(3)/2)/D * sqrt(1 - 1/D).
+  const FOC = 1.6;
+  function shadowScreen(D) { const sn = Math.min(.9999, 2.598 / D * Math.sqrt(Math.max(0, 1 - 1 / D))); return FOC * Math.tan(Math.asin(sn)); }
+  function camDistFor(s) {
+    if (s <= 1e-5) return 1e6;
+    let lo = Math.log(1.62), hi = Math.log(1e6);              // shadowScreen falls as D grows (D > 1.5)
+    for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (shadowScreen(Math.exp(m)) > s) lo = m; else hi = m; }
+    return Math.exp((lo + hi) / 2);
+  }
+
   async function run(gated) {
     const token = ++generation; revealed = false; skipRequest = null;
     html.classList.add('ni-intro'); html.classList.remove('ni-reveal', 'ni-prime', 'ni-audio');
@@ -433,7 +524,18 @@ void main(){
     await Promise.race([domDone || domReady, new Promise(r => setTimeout(r, 1500))]);
     if (token !== generation || !intro || intro.style.opacity === '0') return;
     const canvas = intro.querySelector('canvas');
-    const scale = Math.min(window.devicePixelRatio || 1, 1.35);
+    let scale = Math.min(window.devicePixelRatio || 1, 1.35);
+    // Quality safety net: the black hole is ray-traced per pixel. If frames run slow on this
+    // machine, render fewer pixels (the intro already has a slight pixel look, so it suits it).
+    const perf = { n: 0, sum: 0, last: 0, floor: .5 };
+    function perfTick(now) {
+      if (perf.last) { const dt = now - perf.last; if (dt < 250) { perf.sum += dt; perf.n++; } }
+      perf.last = now;
+      if (perf.n >= 24) {
+        const avg = perf.sum / perf.n; perf.n = 0; perf.sum = 0;
+        if (avg > 23 && scale > perf.floor) { scale = Math.max(perf.floor, scale * .78); refit(); }
+      }
+    }
     let ctx;
     try {
       canvas.width = Math.round(innerWidth * scale); canvas.height = Math.round(innerHeight * scale);
@@ -518,9 +620,19 @@ void main(){
         reveal(exitLen);
         intro.classList.add('ni-open');
         const g = Math.pow(clamp01((ex - .12) / .88), 2.1);          // hole grows after the letters are swallowed
-        rs = rs + (maxR * 1.05 - rs) * g;
+        rs = rs + (Math.max(maxR * 2.3, 2.2) - rs) * g;               // fall through the horizon: the shadow passes the screen edges
         portal = clamp01(ex / .25);
       }
+      // 3D camera: a slow drift around the hole before the exit (parallax in the lensing);
+      // on the exit it tips up over the disk, rolls a little and falls into the shadow.
+      const fallK = t >= exitAt ? ex : 0;
+      const tw = Math.max(0, (now - started) / 1000);
+      gl.uniform1f(U.uBhD, camDistFor(rs));
+      gl.uniform1f(U.uIncl, .17 + .025 * Math.sin(tw * .23) + .78 * easeInOut(clamp01((fallK - .05) / .8)));
+      gl.uniform1f(U.uAz, -.32 + Math.sin(tw * .09) * .1 + .55 * easeInOut(fallK));
+      gl.uniform1f(U.uRoll, .015 * Math.sin(tw * .31) + .16 * Math.sin(Math.PI * clamp01(fallK * 1.15)));
+      gl.uniform1f(U.uFall, Math.pow(clamp01((fallK - .25) / .6), 1.6));
+      if (!waiting) perfTick(now);
       gl.uniform1f(U.uT, Math.max(0, (now - started) / 1000));   // disk keeps turning while waiting
       gl.uniform1f(U.uStars, span(t, T.stars));
       gl.uniform1f(U.uRs, rs);
