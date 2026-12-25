@@ -65,8 +65,10 @@
   function visualAllowed() {
     return pageActive && !document.hidden && !home.classList.contains('hidden') && !introBlocking() && !reduce.matches;
   }
+  // Settings open (the black-hole dialog) = background audio silent; it fades back on close.
+  const settingsOpen = () => { const d = document.getElementById('bhSettings'); return !!(d && d.open && !d.classList.contains('closing')); };
   function audioAllowed() {
-    return visualAllowed() && windowFocused && document.hasFocus() && (!html.classList.contains('ni-intro') || html.classList.contains('ni-audio'));
+    return visualAllowed() && windowFocused && document.hasFocus() && !settingsOpen() && (!html.classList.contains('ni-intro') || html.classList.contains('ni-audio'));
   }
   const artwork = card.querySelector('.hub-journal-art');
   const viewport = document.createElement('div');
@@ -307,6 +309,7 @@
   document.addEventListener('resume', sync);
   window.addEventListener('hub-intro-finished', () => { tryAutoUnlock(); sync(); });
   window.addEventListener('hub-intro-reveal', sync);
+  window.addEventListener('asu-settings-toggle', sync);
   window.addEventListener('hub-intro-audio', () => { tryAutoUnlock(); sync(); });
   reduce.addEventListener('change', sync);
 

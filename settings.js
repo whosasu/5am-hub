@@ -6,7 +6,7 @@
    - Export defaults (hub-defaults.js)
    - Replay intro */
 (() => {
-  const HUB_VERSION = '1.0.32';   // bump on every update (shown at the bottom of Settings)
+  const HUB_VERSION = '1.0.33';   // bump on every update (shown at the bottom of Settings)
   const VOLUME_KEY = 'domain_asu_journal_volume', MOTION_KEY = 'domain_asu_sky_motion';
   const get = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } };
   const set = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
@@ -124,12 +124,14 @@
   });
   motion.addEventListener('change', () => { set(MOTION_KEY, motion.checked ? '1' : '0'); window.dispatchEvent(new Event('asu-sky-motion')); });
 
-  function open() { syncUI(); if (!dlg.open) dlg.showModal(); }
+  const announce = () => window.dispatchEvent(new Event('asu-settings-toggle'));   // background audio mutes while Settings is open
+  function open() { syncUI(); if (!dlg.open) dlg.showModal(); announce(); }
   function close() {
     if (!dlg.open) return;
-    dlg.classList.add('closing');
+    dlg.classList.add('closing'); announce();
     setTimeout(() => { dlg.classList.remove('closing'); dlg.close(); }, 260);
   }
+  dlg.addEventListener('close', announce);   // Esc, Replay intro, and any other way the dialog closes
   btn.addEventListener('click', e => { e.stopPropagation(); open(); });
   dlg.querySelector('.bh-close').addEventListener('click', close);
   dlg.addEventListener('cancel', e => { e.preventDefault(); close(); });

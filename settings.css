@@ -27,7 +27,8 @@ body:not(.gx-full) #bhSettingsBtn,html.ni-intro:not(.ni-reveal) #bhSettingsBtn{o
 #bhSettings{width:min(560px,calc(100vw - 32px));max-height:calc(100dvh - 40px);padding:0;border:1px solid rgba(255,255,255,.16);border-radius:28px;color:#ecebe7;
   background:radial-gradient(120% 80% at 100% 0%,rgba(255,220,180,.06),transparent 55%),linear-gradient(160deg,rgba(22,22,24,.92),rgba(6,6,7,.95));
   -webkit-backdrop-filter:blur(26px) saturate(140%);backdrop-filter:blur(26px) saturate(140%);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 50px 140px rgba(0,0,0,.85);overflow:hidden auto;animation:bhIn .55s cubic-bezier(.2,.9,.25,1.1) both}
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 50px 140px rgba(0,0,0,.85);overflow:hidden auto;scrollbar-width:none;-ms-overflow-style:none;animation:bhIn .55s cubic-bezier(.2,.9,.25,1.1) both}
+#bhSettings::-webkit-scrollbar{display:none;width:0;height:0}   /* still scrolls (wheel/touch) on short screens, no visible bar */
 #bhSettings.closing{animation:bhOut .26s ease-in both}
 #bhSettings::backdrop{background:radial-gradient(circle at calc(100% - 56px) 54px,rgba(0,0,0,.2),rgba(0,0,0,.72) 60%);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);animation:bhFade .5s ease both}
 @keyframes bhIn{from{opacity:0;transform:translate(18%,-22%) scale(.35);filter:blur(10px)}to{opacity:1;transform:none;filter:none}}

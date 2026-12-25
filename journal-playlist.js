@@ -1,6 +1,5 @@
 // Put your MP4s in media/journal/ then list their exact filenames here.
 window.JOURNAL_VIDEOS = [
-  'media/journal/C2.mp4',
   'media/journal/C4.mp4',
   'media/journal/C5.mp4',
   'media/journal/C6.mp4',
