@@ -264,10 +264,16 @@
   }
 
   const VS = 'attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+  // FS (below) = shared library //@@BH black-hole pass //@@MAIN full-resolution pass; programs are built from the pieces.
+  const fsParts = () => FS.split(/\/\/@@(?:BH|MAIN)\n/);
+  const FS_MAIN = () => { const [lib, , main] = fsParts(); return lib + main; };
+  const FS_BH_MRT = () => { const [lib, bh] = fsParts(); return '#extension GL_EXT_draw_buffers : require\n' + lib + bh + '\nvoid main(){vec4 a,b;bhMain(a,b);gl_FragData[0]=a;gl_FragData[1]=b;}'; };
+  const FS_BH_ONE = () => { const [lib, bh] = fsParts(); return lib + bh + '\nuniform float uOut;void main(){vec4 a,b;bhMain(a,b);gl_FragColor=uOut<.5?a:b;}'; };
   const FS = `precision highp float;
 uniform sampler2D uSky,uSdf;uniform vec2 uRes;
 uniform float uT,uRs,uDisk,uStars,uFlash,uPortal,uCamD,uSweep;
-uniform float uBhD,uIncl,uAz,uRoll,uFall;      // black-hole camera: distance (Rs=1), inclination, azimuth, roll, fall speed
+uniform float uBhD,uIncl,uAz,uRoll,uFall;
+uniform sampler2D uBH0,uBH1;uniform vec2 uBHRes;      // black-hole camera: distance (Rs=1), inclination, azimuth, roll, fall speed
 uniform mat3 uR0,uR1,uR2;uniform vec4 uP0,uP1,uP2;uniform vec3 uX0,uX1,uX2;
 const float TILEN=3.,BX0=${BX0}.,BY0=${BY0}.,BS=${BS}.,RANGE=${RANGE}.,TILE=${TILE}.;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
@@ -295,10 +301,11 @@ float letter(vec3 p,mat3 R,vec4 P,vec3 X,float tile,float cx){
  float sd=min(max(w.x,w.y),0.)+length(max(w,0.))-r;
  return sd*P.w*min(1.,X.x);
 }
+float gA=1.,gB=1.,gC=1.;    // per-ray: only letters whose bounds this ray crosses are evaluated
 float scene(vec3 p,out float id){
- float a=letter(p,uR0,uP0,uX0,0.,${GLYPHS[0].cx}.);
- float b=letter(p,uR1,uP1,uX1,1.,${GLYPHS[1].cx}.);
- float c=letter(p,uR2,uP2,uX2,2.,${GLYPHS[2].cx}.);
+ float a=gA>.5?letter(p,uR0,uP0,uX0,0.,${GLYPHS[0].cx}.):1e3;
+ float b=gB>.5?letter(p,uR1,uP1,uX1,1.,${GLYPHS[1].cx}.):1e3;
+ float c=gC>.5?letter(p,uR2,uP2,uX2,2.,${GLYPHS[2].cx}.):1e3;
  float m=a;id=0.;if(b<m){m=b;id=1.;}if(c<m){m=c;id=2.;}return m;}
 float sceneD(vec3 p){float i;return scene(p,i);}
 vec3 nrm(vec3 p){const vec2 k=vec2(1.,-1.)*.0015;
@@ -371,8 +378,8 @@ vec4 disk(vec3 hp,vec3 v){
  hot=mix(hot,vec3(.86,.92,1.),smoothstep(1.15,1.6,g)*.5);     // approaching side runs slightly blue-white
  float alpha=clamp(prof*tex*1.6,0.,.92)*edge;
  return vec4(hot*I*1.7,alpha);}
-// trace one pixel; returns colour, writes captured (1 = fell into the hole)
-vec3 blackHole(vec2 p,out float captured){
+// trace one pixel: returns disk/ring light; writes captured (fell in), the outgoing ray and how much sky shows through
+vec3 blackHole(vec2 p,out float captured,out vec3 dirOut,out float transOut){
  float ci=cos(uIncl);
  vec3 ro=uBhD*vec3(sin(uAz)*ci,sin(uIncl),-cos(uAz)*ci);
  CW=normalize(-ro);vec3 up=vec3(sin(uRoll),cos(uRoll),0.);
@@ -381,7 +388,7 @@ vec3 blackHole(vec2 p,out float captured){
  vec3 pos=ro,v=rd;captured=0.;
  vec3 col=vec3(0.),glow=vec3(0.);float trans=1.,minR=1e3;
  float b=length(cross(pos,v));
- const float RMAX=30.;
+ const float RMAX=19.;
  if(b>RMAX){
   // far from the hole: no visible bending, keep the sky exactly as the Hub shows it
  }else{
@@ -391,7 +398,7 @@ vec3 blackHole(vec2 p,out float captured){
   for(int i=0;i<110;i++){
    float r=length(pos);minR=min(minR,r);
    if(r<1.){captured=1.;break;}
-   float dt=clamp(.075*r,.025,1.6);
+   float dt=clamp(.12*r,.03,2.);
    vec3 acc=-1.5*h2*pos/pow(r,5.);
    vec3 np=pos+v*dt+.5*acc*dt*dt;
    vec3 nacc=-1.5*h2*np/pow(length(np),5.);
@@ -410,19 +417,69 @@ vec3 blackHole(vec2 p,out float captured){
  }
  float ring=exp(-pow((minR-1.52)*5.,2.))*(1.-captured);                                // photon ring
  glow+=vec3(1.,.9,.78)*(ring*.9+exp(-(minR-1.5)*1.6)*.12*(1.-captured))*uDisk;
- vec3 bg=captured>.5?vec3(0.):skyDir(normalize(v),uFall);
- return col+glow+bg*trans;}
+ dirOut=normalize(v);transOut=captured>.5?0.:trans;
+ return col+glow;}
+//@@BH
+// ---- pass A (half resolution): trace the hole. out0 = where the ray lands in the star image
+// (16-bit x/y), out1 = disk + ring light (compressed HDR) and sky transmittance / captured flag.
+vec2 pack16(float v){v=clamp(v,0.,1.)*65535.;float hi=floor(v/256.);return vec2(hi,v-hi*256.)/255.;}
+void bhMain(out vec4 o0,out vec4 o1){
+ vec2 p=(gl_FragCoord.xy-.5*uBHRes)/uBHRes.y;
+ float cap,tr;vec3 d;vec3 L=blackHole(p,cap,d,tr);
+ // Anti-alias the razor-thin photon ring and the shadow edge: rays that skim the critical
+ // impact parameter (b = 2.6 Rs) get 4 sub-samples; everywhere else one ray is plenty.
+ vec3 ro=uBhD*vec3(sin(uAz)*cos(uIncl),sin(uIncl),-cos(uAz)*cos(uIncl));
+ vec3 rd0=normalize(p.x*CU+p.y*CV+FOC*CW);
+ float b0=length(cross(ro,rd0)),db=uBhD/(uBHRes.y*FOC);
+ if(abs(b0-2.598)<db*2.5+.06){
+  vec3 Ls=L;float cs=cap,ts=tr;float c2,t2;vec3 d2;
+  Ls+=blackHole(p+vec2(.35,.15)/uBHRes.y,c2,d2,t2);cs+=c2;ts+=t2;
+  Ls+=blackHole(p+vec2(-.15,.35)/uBHRes.y,c2,d2,t2);cs+=c2;ts+=t2;
+  Ls+=blackHole(p+vec2(-.35,-.15)/uBHRes.y,c2,d2,t2);cs+=c2;ts+=t2;
+  L=Ls*.25;cap=cs*.25;tr=ts*.25;
+ }
+ float z=dot(d,CW);
+ vec2 uv=vec2(-1.);
+ if(z>.05){vec2 q=vec2(dot(d,CU),dot(d,CV))/z*FOC;uv=(q*uRes.y+.5*uRes)/uRes;}
+ float inside=smoothstep(0.,.04,uv.x)*smoothstep(1.,.96,uv.x)*smoothstep(0.,.04,uv.y)*smoothstep(1.,.96,uv.y);
+ L+=starsProc(d)*(1.-inside)*tr;                     // strongly bent rays: procedural stars (no screen pixel to borrow)
+ vec2 e=clamp((uv+.5)*.5,0.,1.);                     // uv in [-.5,1.5] → [0,1]
+ o0=vec4(pack16(e.x),pack16(e.y));
+ o1=vec4(L/(1.+L),mix(.5+.5*tr,0.,cap));             // a: 0 = fell in … .5 = opaque disk … 1 = clear sky (filters smoothly)
+}
+//@@MAIN
+// ---- pass B (full resolution): sharp lensed stars from pass A's ray map, letters, finish.
+float unpack16(vec2 b){return (b.x*255.*256.+b.y*255.)/65535.;}
+vec2 rayUV(vec2 t){vec4 c=texture2D(uBH0,t);return vec2(unpack16(c.rg),unpack16(c.ba))*2.-.5;}
+vec3 starsAt(vec2 uv){
+ vec3 c=texture2D(uSky,clamp(uv,0.,1.)).rgb;
+ if(uFall>.001){                                     // falling in: radial streaks + a touch of chromatic split
+  vec2 q=uv-.5;
+  vec3 a=texture2D(uSky,clamp(.5+q*(1.-uFall*.06),0.,1.)).rgb,b=texture2D(uSky,clamp(.5+q*(1.-uFall*.12),0.,1.)).rgb,e=texture2D(uSky,clamp(.5+q*(1.-uFall*.18),0.,1.)).rgb;
+  c=vec3(c.r*.4+a.r*.3+b.r*.2+e.r*.1,c.g*.25+a.g*.35+b.g*.25+e.g*.15,c.b*.15+a.b*.3+b.b*.3+e.b*.25)*(1.+uFall*.6);
+ }
+ return c*uStars;}
 void main(){
  vec2 p=(gl_FragCoord.xy-.5*uRes)/uRes.y;
- float r=length(p);float rs=max(uRs,1e-5);
- // ---------- background: 3D black hole (ray-traced lensing, disk, photon ring) ----------
+ float r=length(p);
  vec3 col;float alpha=1.;
  if(uRs>1e-4){
-  float cap;col=blackHole(p,cap);
+  // ray map: manual bilinear (packed values can't be filtered), nearest across sharp edges
+  vec2 tc=gl_FragCoord.xy/uRes*uBHRes-.5;vec2 f=fract(tc),i0=floor(tc);
+  vec2 px=1./uBHRes;
+  vec2 u00=rayUV((i0+vec2(.5,.5))*px),u10=rayUV((i0+vec2(1.5,.5))*px),u01=rayUV((i0+vec2(.5,1.5))*px),u11=rayUV((i0+vec2(1.5,1.5))*px);
+  float spread=max(max(distance(u00,u10),distance(u00,u01)),distance(u00,u11));
+  vec2 uv=mix(mix(u00,u10,f.x),mix(u01,u11,f.x),f.y);
+  if(spread>.03){vec2 n=f.x<.5?(f.y<.5?u00:u01):(f.y<.5?u10:u11);uv=n;}
+  vec4 l=texture2D(uBH1,gl_FragCoord.xy/uRes);
+  vec3 L=l.rgb/max(1.-l.rgb,.004);
+  float cap=clamp(1.-l.a*2.,0.,1.),tr=clamp((l.a-.5)*2.,0.,1.);
+  float inside=smoothstep(0.,.04,uv.x)*smoothstep(1.,.96,uv.x)*smoothstep(0.,.04,uv.y)*smoothstep(1.,.96,uv.y);
+  col=L+starsAt(uv)*inside*tr*(1.-cap);
   alpha=mix(1.,1.-cap,uPortal);              // portal: the shadow becomes a window onto the live Hub
   col*=alpha;
  }else{
-  CU=vec3(1,0,0);CV=vec3(0,1,0);CW=vec3(0,0,1);col=sky(p);
+  col=sky(p);
  }
  col+=vec3(1.,.96,.9)*uFlash*(exp(-r*18.)*1.4+exp(-r*4.)*.12);
  // ---------- 3D chrome letters ----------
@@ -431,9 +488,9 @@ void main(){
  vec3 ww=normalize(ta-ro),uu=normalize(cross(ww,vec3(0,1,0))),vv=cross(uu,ww);
  vec3 rd=normalize(p.x*uu+p.y*vv+1.6*ww);
  float t0=1e9,t1=-1e9;vec2 s;
- s=sph(ro,rd,uP0.xyz,uP0.w*(.85+.11*uX0.x));t0=min(t0,s.x);t1=max(t1,s.y);
- s=sph(ro,rd,uP1.xyz,uP1.w*(.85+.11*uX1.x));t0=min(t0,s.x);t1=max(t1,s.y);
- s=sph(ro,rd,uP2.xyz,uP2.w*(.85+.11*uX2.x));t0=min(t0,s.x);t1=max(t1,s.y);
+ s=sph(ro,rd,uP0.xyz,uP0.w*(.85+.11*uX0.x));gA=step(-1e8,s.y)*step(.001,uX0.y);if(gA>.5){t0=min(t0,s.x);t1=max(t1,s.y);}
+ s=sph(ro,rd,uP1.xyz,uP1.w*(.85+.11*uX1.x));gB=step(-1e8,s.y)*step(.001,uX1.y);if(gB>.5){t0=min(t0,s.x);t1=max(t1,s.y);}
+ s=sph(ro,rd,uP2.xyz,uP2.w*(.85+.11*uX2.x));gC=step(-1e8,s.y)*step(.001,uX2.y);if(gC>.5){t0=min(t0,s.x);t1=max(t1,s.y);}
  if(t1>0.&&t0<1e8){
   float t=max(t0,0.),best=1e9,bestT=t,id=0.;bool hit=false;
   for(int i=0;i<96;i++){
@@ -463,21 +520,28 @@ void main(){
  col*=1.-.22*pow(r*.9,2.2);                                          // lens vignette
  col+=(hash(gl_FragCoord.xy+fract(uT)*91.)-.5)*.018*alpha;          // fine film grain
  vec3 hi=max(col-.78,0.);col=min(col,.78)+.22*(1.-exp(-hi*2.6));   // linear up to .78, soft shoulder above
- gl_FragColor=vec4(col*alpha,alpha);
+ gl_FragColor=vec4(col,alpha);              // premultiplied (col already carries alpha)
 }`;
 
   function setupGL(canvas) {
     const g = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'high-performance' });
     if (!g) return null;
     const sh = (type, src) => { const s = g.createShader(type); g.shaderSource(s, src); g.compileShader(s); if (!g.getShaderParameter(s, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(s)); return s; };
-    const pr = g.createProgram();
-    g.attachShader(pr, sh(g.VERTEX_SHADER, VS)); g.attachShader(pr, sh(g.FRAGMENT_SHADER, FS)); g.linkProgram(pr);
-    if (!g.getProgramParameter(pr, g.LINK_STATUS)) throw new Error(g.getProgramInfoLog(pr));
-    g.useProgram(pr);
+    const vs = sh(g.VERTEX_SHADER, VS);
+    const link = fs => { const pr = g.createProgram(); g.attachShader(pr, vs); g.attachShader(pr, sh(g.FRAGMENT_SHADER, fs)); g.bindAttribLocation(pr, 0, 'p'); g.linkProgram(pr); if (!g.getProgramParameter(pr, g.LINK_STATUS)) throw new Error(g.getProgramInfoLog(pr)); return pr; };
     const b = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, b);
     g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), g.STATIC_DRAW);
-    const loc = g.getAttribLocation(pr, 'p'); g.enableVertexAttribArray(loc); g.vertexAttribPointer(loc, 2, g.FLOAT, false, 0, 0);
-    const U = {}; for (const n of ['uSky', 'uSdf', 'uRes', 'uT', 'uRs', 'uDisk', 'uStars', 'uFlash', 'uPortal', 'uCamD', 'uSweep', 'uR0', 'uR1', 'uR2', 'uP0', 'uP1', 'uP2', 'uX0', 'uX1', 'uX2', 'uBhD', 'uIncl', 'uAz', 'uRoll', 'uFall']) U[n] = g.getUniformLocation(pr, n);
+    g.enableVertexAttribArray(0); g.vertexAttribPointer(0, 2, g.FLOAT, false, 0, 0);
+    // Two passes: the black hole is traced at reduced resolution into two offscreen images
+    // (one pass with WEBGL_draw_buffers, else two), then the full-resolution pass reads them.
+    const mrt = g.getExtension('WEBGL_draw_buffers');
+    const main = link(FS_MAIN());
+    let bh = null, multi = false;
+    try { if (mrt) { bh = link(FS_BH_MRT()); multi = true; } } catch (e) { bh = null; }
+    if (!bh) bh = link(FS_BH_ONE());
+    const NAMES = ['uSky', 'uSdf', 'uRes', 'uT', 'uRs', 'uDisk', 'uStars', 'uFlash', 'uPortal', 'uCamD', 'uSweep', 'uR0', 'uR1', 'uR2', 'uP0', 'uP1', 'uP2', 'uX0', 'uX1', 'uX2', 'uBhD', 'uIncl', 'uAz', 'uRoll', 'uFall', 'uBH0', 'uBH1', 'uBHRes', 'uOut'];
+    const locs = new Map([[main, {}], [bh, {}]]);
+    for (const [pr, L] of locs) for (const n of NAMES) L[n] = g.getUniformLocation(pr, n);
     g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, true);
     const tex = (unit, img) => {
       const t = g.createTexture(); g.activeTexture(g.TEXTURE0 + unit); g.bindTexture(g.TEXTURE_2D, t);
@@ -485,7 +549,61 @@ void main(){
       g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE);
       g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, img);
     };
-    return { g, U, tex };
+    // offscreen targets: unit 2 = ray map (NEAREST: packed values), unit 3 = disk light (LINEAR)
+    const rt = { w: 0, h: 0, t0: g.createTexture(), t1: g.createTexture(), fb: g.createFramebuffer(), fb1: g.createFramebuffer() };
+    function sizeRT(w, h) {
+      rt.w = Math.max(2, w); rt.h = Math.max(2, h);
+      [[rt.t0, 2, g.NEAREST], [rt.t1, 3, g.LINEAR]].forEach(([t, unit, filt]) => {
+        g.activeTexture(g.TEXTURE0 + unit); g.bindTexture(g.TEXTURE_2D, t);
+        g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, filt); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, filt);
+        g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE);
+        g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, rt.w, rt.h, 0, g.RGBA, g.UNSIGNED_BYTE, null);
+      });
+      g.bindFramebuffer(g.FRAMEBUFFER, rt.fb);
+      if (multi) {
+        g.framebufferTexture2D(g.FRAMEBUFFER, mrt.COLOR_ATTACHMENT0_WEBGL, g.TEXTURE_2D, rt.t0, 0);
+        g.framebufferTexture2D(g.FRAMEBUFFER, mrt.COLOR_ATTACHMENT1_WEBGL, g.TEXTURE_2D, rt.t1, 0);
+        mrt.drawBuffersWEBGL([mrt.COLOR_ATTACHMENT0_WEBGL, mrt.COLOR_ATTACHMENT1_WEBGL]);
+      } else {
+        g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, rt.t0, 0);
+        g.bindFramebuffer(g.FRAMEBUFFER, rt.fb1);
+        g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, rt.t1, 0);
+      }
+      g.bindFramebuffer(g.FRAMEBUFFER, null);
+    }
+    // per-frame uniform values, applied to whichever program draws next
+    const V = {};
+    const U = new Proxy({}, { get: (_, n) => n });
+    const G = {
+      uniform1f: (n, a) => { V[n] = ['1f', a]; }, uniform1i: (n, a) => { V[n] = ['1i', a]; },
+      uniform2f: (n, a, b) => { V[n] = ['2f', a, b]; }, uniform3f: (n, a, b, c) => { V[n] = ['3f', a, b, c]; },
+      uniform4f: (n, a, b, c, d) => { V[n] = ['4f', a, b, c, d]; }, uniformMatrix3fv: (n, _t, m) => { V[n] = ['m3', m]; }
+    };
+    function apply(pr) {
+      const L = locs.get(pr);
+      for (const n in V) {
+        const l = L[n]; if (!l) continue; const v = V[n];
+        if (v[0] === '1f') g.uniform1f(l, v[1]); else if (v[0] === '1i') g.uniform1i(l, v[1]);
+        else if (v[0] === '2f') g.uniform2f(l, v[1], v[2]); else if (v[0] === '3f') g.uniform3f(l, v[1], v[2], v[3]);
+        else if (v[0] === '4f') g.uniform4f(l, v[1], v[2], v[3], v[4]); else g.uniformMatrix3fv(l, false, v[1]);
+      }
+    }
+    function draw(bhOn, canvasW, canvasH) {
+      G.uniform1i('uSky', 0); G.uniform1i('uSdf', 1); G.uniform1i('uBH0', 2); G.uniform1i('uBH1', 3);
+      G.uniform2f('uBHRes', rt.w, rt.h);
+      if (bhOn) {
+        g.useProgram(bh); apply(bh); g.viewport(0, 0, rt.w, rt.h);
+        if (multi) { g.bindFramebuffer(g.FRAMEBUFFER, rt.fb); g.drawArrays(g.TRIANGLES, 0, 3); }
+        else {
+          g.bindFramebuffer(g.FRAMEBUFFER, rt.fb); g.uniform1f(locs.get(bh).uOut, 0); g.drawArrays(g.TRIANGLES, 0, 3);
+          g.bindFramebuffer(g.FRAMEBUFFER, rt.fb1); g.uniform1f(locs.get(bh).uOut, 1); g.drawArrays(g.TRIANGLES, 0, 3);
+        }
+        g.bindFramebuffer(g.FRAMEBUFFER, null);
+      }
+      g.useProgram(main); apply(main); g.viewport(0, 0, canvasW, canvasH);
+      g.drawArrays(g.TRIANGLES, 0, 3);
+    }
+    return { g, U, G, tex, sizeRT, draw, multi };
   }
 
   // rotation matrix (world → local) from Euler angles, column-major for uniformMatrix3fv
@@ -533,7 +651,7 @@ void main(){
       perf.last = now;
       if (perf.n >= 24) {
         const avg = perf.sum / perf.n; perf.n = 0; perf.sum = 0;
-        if (avg > 23 && scale > perf.floor) { scale = Math.max(perf.floor, scale * .78); refit(); }
+        if (avg > 23 && scale > perf.floor) { scale = Math.max(perf.floor, scale * .8); rescale(); }
       }
     }
     let ctx;
@@ -547,22 +665,29 @@ void main(){
       if (!skyImg || skyImg.width > max || skyImg.height > max) skyImg = fallbackSky(Math.min(max, canvas.width), Math.min(max, canvas.height));
       ctx.tex(0, skyImg); ctx.tex(1, buildAtlas());
     } catch (e) { console.warn('Intro fallback:', e); fadeOut(token, false); return; }
-    const { U } = ctx;
-    gl.uniform1i(U.uSky, 0); gl.uniform1i(U.uSdf, 1);
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.uniform2f(U.uRes, canvas.width, canvas.height);
+    const { U, G } = ctx;
+    G.uniform1i(U.uSky, 0); G.uniform1i(U.uSdf, 1);
+    const BH_SCALE = .45;
+    ctx.sizeRT(Math.round(canvas.width * BH_SCALE), Math.round(canvas.height * BH_SCALE));
+    G.uniform2f(U.uRes, canvas.width, canvas.height);
     let aspect, camD, R, vw = innerWidth, vh = innerHeight;
     function fit() {
       aspect = canvas.width / canvas.height;
       camD = Math.max(4.4, 1.48 * 1.6 / (.4 * aspect));          // keep the word inside narrow screens
-      gl.uniform1f(U.uCamD, camD);
+      G.uniform1f(U.uCamD, camD);
       R = .118 * 4.4 / camD;
+    }
+    function rescale() {          // quality step-down: resize only (no sky re-capture, which stalls a frame)
+      canvas.width = Math.round(vw * scale); canvas.height = Math.round(vh * scale);
+      ctx.sizeRT(Math.round(canvas.width * BH_SCALE), Math.round(canvas.height * BH_SCALE));
+      G.uniform2f(U.uRes, canvas.width, canvas.height);
+      fit();
     }
     function refit() {            // window changed (e.g. fullscreen on entering): resize canvas and sky
       vw = innerWidth; vh = innerHeight;
       canvas.width = Math.round(vw * scale); canvas.height = Math.round(vh * scale);
-      gl.viewport(0, 0, canvas.width, canvas.height);
-      gl.uniform2f(U.uRes, canvas.width, canvas.height);
+      ctx.sizeRT(Math.round(canvas.width * BH_SCALE), Math.round(canvas.height * BH_SCALE));
+      G.uniform2f(U.uRes, canvas.width, canvas.height);
       const sky = window.AsuSky && window.AsuSky.snapshot ? window.AsuSky.snapshot() : null;
       const max = gl.getParameter(gl.MAX_TEXTURE_SIZE);
       if (sky && sky.width <= max && sky.height <= max) ctx.tex(0, sky);
@@ -627,23 +752,26 @@ void main(){
       // on the exit it tips up over the disk, rolls a little and falls into the shadow.
       const fallK = t >= exitAt ? ex : 0;
       const tw = Math.max(0, (now - started) / 1000);
-      gl.uniform1f(U.uBhD, camDistFor(rs));
-      gl.uniform1f(U.uIncl, .17 + .025 * Math.sin(tw * .23) + .78 * easeInOut(clamp01((fallK - .05) / .8)));
-      gl.uniform1f(U.uAz, -.32 + Math.sin(tw * .09) * .1 + .55 * easeInOut(fallK));
-      gl.uniform1f(U.uRoll, .015 * Math.sin(tw * .31) + .16 * Math.sin(Math.PI * clamp01(fallK * 1.15)));
-      gl.uniform1f(U.uFall, Math.pow(clamp01((fallK - .25) / .6), 1.6));
-      if (!waiting) perfTick(now);
-      gl.uniform1f(U.uT, Math.max(0, (now - started) / 1000));   // disk keeps turning while waiting
-      gl.uniform1f(U.uStars, span(t, T.stars));
-      gl.uniform1f(U.uRs, rs);
-      gl.uniform1f(U.uDisk, formK * (1 - ex * ex * .6));
-      gl.uniform1f(U.uPortal, portal);
+      G.uniform1f(U.uBhD, camDistFor(rs));
+      G.uniform1f(U.uIncl, .17 + .025 * Math.sin(tw * .23) + .78 * easeInOut(clamp01((fallK - .05) / .8)));
+      G.uniform1f(U.uAz, -.32 + Math.sin(tw * .09) * .1 + .55 * easeInOut(fallK));
+      G.uniform1f(U.uRoll, .015 * Math.sin(tw * .31) + .16 * Math.sin(Math.PI * clamp01(fallK * 1.15)));
+      G.uniform1f(U.uFall, Math.pow(clamp01((fallK - .25) / .6), 1.6));
+      if (!waiting && !window.__asuIntroFixedScale) perfTick(now);   // test hook: pin resolution
+      G.uniform1f(U.uT, Math.max(0, (now - started) / 1000));   // disk keeps turning while waiting
+      G.uniform1f(U.uStars, span(t, T.stars));
+      G.uniform1f(U.uRs, rs);
+      G.uniform1f(U.uDisk, formK * (1 - ex * ex * .6));
+      G.uniform1f(U.uPortal, portal);
       const fl = t < exitAt ? clamp01(1 - Math.abs(t - T.form[1]) / .5) * .35 : 0;
-      gl.uniform1f(U.uFlash, fl * fl);
-      gl.uniform1f(U.uSweep, clamp01((t - T.sweep[0]) / (T.sweep[1] - T.sweep[0])));
+      G.uniform1f(U.uFlash, fl * fl);
+      G.uniform1f(U.uSweep, clamp01((t - T.sweep[0]) / (T.sweep[1] - T.sweep[0])));
       GLYPHS.forEach((g, i) => {
         const tt = Math.min(t, exitAt);
-        const k = clamp01((tt - T.letters[i]) / T.fly), e = easeOutExpo(k);
+        // Emergence: a short ease-in (~.25 s) before the long exponential glide, so a letter
+        // gathers speed from rest instead of leaping out at full speed on its first frame.
+        const k = clamp01((tt - T.letters[i]) / T.fly), RAMP = .12;
+        const e = easeOutExpo(k < RAMP ? k * k / (2 * RAMP) : k - RAMP / 2) / easeOutExpo(1 - RAMP / 2);
         const born = k > 0 ? 1 : 0;
         // emerge: from deep inside the hole, toward the viewer, then settle
         let px = finals[i][0] * e, py = finals[i][1] * e, pz = -2.6 * (1 - e) + Math.sin(e * Math.PI) * .55;
@@ -659,9 +787,9 @@ void main(){
           ay += sk * (i - 1 || 1) * 3.2; az += sk * 1.6;
           bright *= 1 - sk * sk;
         }
-        gl.uniformMatrix3fv(U['uR' + i], false, rotInv(ax, ay, az));
-        gl.uniform4f(U['uP' + i], px, py, pz, Math.max(sc, .001));
-        gl.uniform3f(U['uX' + i], stretch, bright, 0);
+        G.uniformMatrix3fv(U['uR' + i], false, rotInv(ax, ay, az));
+        G.uniform4f(U['uP' + i], px, py, pz, Math.max(sc, .001));
+        G.uniform3f(U['uX' + i], stretch, bright, 0);
       });
       if (sfx && !waiting) {
         cues.forEach(([at, fn], i) => { if (t >= at && at < exitAt) cue('m' + i, fn, t - at); });
@@ -669,7 +797,8 @@ void main(){
       }
       // Journal audio starts as soon as the final portal/reveal animation begins
       if (!audioCued && !waiting && t >= exitAt) { audioCued = true; html.classList.add('ni-audio'); window.dispatchEvent(new Event('hub-intro-audio')); }
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      ctx.draw(rs > 1e-4, canvas.width, canvas.height);
+      window.__asuIntroRedraw = () => ctx.draw(rs > 1e-4, canvas.width, canvas.height);   // test hook (timing)
       if (ex >= 1) { complete(token); return; }
       raf = requestAnimationFrame(frame);
     };

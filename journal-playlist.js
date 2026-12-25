@@ -1,14 +1,11 @@
 // Put your MP4s in media/journal/ then list their exact filenames here.
 window.JOURNAL_VIDEOS = [
-  'media/journal/C1.mp4',
   'media/journal/C2.mp4',
-  'media/journal/C3.mp4',
   'media/journal/C4.mp4',
   'media/journal/C5.mp4',
   'media/journal/C6.mp4',
   'media/journal/C7.mp4',
   'media/journal/C8.mp4',
-  'media/journal/C9.mp4',
   'media/journal/C10.mp4',
   'media/journal/C11.mp4',
   'media/journal/C12.mp4',
@@ -19,7 +16,5 @@ window.JOURNAL_VIDEOS = [
   'media/journal/C17.mp4',
   'media/journal/C18.mp4',
   'media/journal/C19.mp4',
-  'media/journal/jannejude____pindown.io_1795891377.mp4',
-  'media/journal/xshz1202_pindown.io_1795890802.mp4',
   'media/journal/gaanovdanil25_pindown.io_1795847769.mp4'
 ];
